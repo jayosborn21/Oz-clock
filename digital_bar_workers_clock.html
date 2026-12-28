@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Digital Bar Workers Clock</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #0b0f17;
+      user-select: none;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .glass-panel {
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+  </style>
+</head>
+<body class="relative w-full h-full overflow-hidden">
+
+  <canvas id="clockCanvas"></canvas>
+
+  <!-- Top-left status badges -->
+  <div class="fixed top-4 left-4 z-20 flex items-center gap-2 pointer-events-none">
+    <div id="phaseBadge" class="glass-panel rounded-full px-3.5 py-1.5 text-xs font-semibold tracking-wide shadow-lg border bg-white/80 border-slate-200/80 text-slate-800">
+      IDLE
+    </div>
+    <div id="timeBadge" class="glass-panel rounded-full px-3 py-1.5 text-xs font-medium shadow-lg border bg-white/75 border-slate-200/80 text-slate-600 tabular-nums">
+      12:00
+    </div>
+  </div>
+
+  <!-- Controls toggle -->
+  <button id="controlsToggle" class="fixed top-4 right-4 z-30 glass-panel rounded-full px-4 py-2 text-xs font-semibold shadow-lg border bg-white/85 border-slate-200/90 text-slate-800 hover:bg-white transition active:scale-95">
+    Controls
+  </button>
+
+  <!-- Collapsible controls drawer -->
+  <div id="controlsPanel" class="hidden fixed top-16 right-4 z-30 w-64 glass-panel rounded-2xl p-4 shadow-2xl border bg-white/90 border-slate-200/90 text-slate-800 space-y-3">
+    <div class="flex items-center justify-between">
+      <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Test Actions</span>
+      <button id="themeBtn" class="rounded-lg px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition">
+        Theme: Light
+      </button>
+    </div>
+
+    <div class="grid grid-cols-1 gap-2">
+      <button id="nextMinBtn" class="w-full rounded-xl py-2.5 px-3 text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition active:scale-98 shadow">
+        Next Minute
+      </button>
+      <button id="hourChangeBtn" class="w-full rounded-xl py-2.5 px-3 text-xs font-semibold bg-amber-500 text-slate-950 hover:bg-amber-400 transition active:scale-98 shadow">
+        Hour Change
+      </button>
+      <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-100 px-3 py-2">
+        <label for="bgSelect" class="text-xs font-medium text-slate-700 shrink-0">Background</label>
+        <select id="bgSelect" class="bg-transparent text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer">
+          <option value="workshop">Workshop</option>
+          <option value="blueprint">Blueprint</option>
+          <option value="brick">Brick Wall</option>
+          <option value="sky">Day/Night</option>
+          <option value="studio">Studio</option>
+        </select>
+      </div>
+      <div class="flex items-center justify-between gap-2 rounded-xl bg-slate-100 px-3 py-2">
+        <label for="boardSelect" class="text-xs font-medium text-slate-700 shrink-0">Clock Face</label>
+        <select id="boardSelect" class="bg-transparent text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer">
+          <option value="slate">Dark Slate</option>
+          <option value="charcoal">Charcoal</option>
+          <option value="concrete">Concrete</option>
+          <option value="blueprint">Blueprint</option>
+          <option value="light">Light White</option>
+        </select>
+      </div>
+      <button id="wakeLockBtn" class="w-full rounded-xl py-2 px-3 text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+        Keep Screen Awake: Off
+      </button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('clockCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const phaseBadgeEl = document.getElementById('phaseBadge');
+    const timeBadgeEl = document.getElementById('timeBadge');
+    const controlsToggle = document.getElementById('controlsToggle');
+    const controlsPanel = document.getElementById('controlsPanel');
+    const themeBtn = document.getElementById('themeBtn');
+    const nextMinBtn = document.getElementById('nextMinBtn');
+    const hourChangeBtn = document.getElementById('hourChangeBtn');
+    const bgSelect = document.getElementById('bgSelect');
+    const boardSelect = document.getElementById('boardSelect');
+    const wakeLockBtn = document.getElementById('wakeLockBtn');
+
+    let w = 800, h = 600, dpr = 1;
+    let layout = {
+      boardX: 0, boardY: 0, boardW: 600, boardH: 240,
+      segLen: 60, segThick: 12, digitW: 72, digitH: 132,
+      digitPositions: [], rackY: 0, pScale: 1
+    };
+
+    // Classic 7-segment "figure 8" map per digit (a, b, c, d, e, f, g)
+    // a: top, b: top-right, c: bottom-right, d: bottom, e: bottom-left, f: top-left, g: middle
+    const DIGIT_MAP = {
+      '0': [1, 1, 1, 1, 1, 1, 0],
+      '1': [0, 1, 1, 0, 0, 0, 0],
+      '2': [1, 1, 0, 1, 1, 0, 1],
+      '3': [1, 1, 1, 1, 0, 0, 1],
+      '4': [0, 1, 1, 0, 0, 1, 1],
+      '5': [1, 0, 1, 1, 0, 1, 1],
+      '6': [1, 0, 1, 1, 1, 1, 1],
+      '7': [1, 1, 1, 0, 0, 0, 0],
+      '8': [1, 1, 1, 1, 1, 1, 1],
+      '9': [1, 1, 1, 1, 0, 1, 1],
+      ' ': [0, 0, 0, 0, 0, 0, 0]
+    };
+
+    // Round rect fallback for older browsers
+    function roundRectSafe(c, x, y, width, height, r) {
+      if (typeof c.roundRect === 'function') {
+        c.roundRect(x, y, width, height, r);
+        return;
+      }
+      const rad = Math.min(r, Math.abs(width) / 2, Math.abs(height) / 2);
+      c.moveTo(x + rad, y);
+      c.arcTo(x + width, y, x + width, y + height, rad);
+      c.arcTo(x + width, y + height, x, y + height, rad);
+      c.arcTo(x, y + height, x, y, rad);
+      c.arcTo(x, y, x + width, y, rad);
+      c.closePath();
+    }
+
+    function getPalette() {
+      if (state.theme === 'oled') {
+        return {
+          bg: '#000000',
+          board: '#090d14',
+          boardBorder: '#1e293b',
+          ghostBar: 'transparent',
+          barFill: '#1d4ed8',
+          brickLight: '#3b82f6',
+          brickDark: '#1e3a8a',
+          mortar: '#1e293b',
+          barShadow: 'rgba(59,130,246,0.28)',
+          colon: '#3b82f6',
+          shirtA: '#cbd5e1',
+          shirtB: '#94a3b8',
+          overallsA: '#1e3a5f',
+          overallsB: '#334155',
+          capA: '#0f172a',
+          capB: '#1e293b',
+          skin: '#e5b899',
+          skinShadow: '#c99372',
+          boot: '#111827'
+        };
+      }
+      const boardThemes = {
+        slate: { board: '#1e293b', border: '#475569', ghost: 'transparent', mortar: '#0f172a', colon: '#3b82f6' },
+        charcoal: { board: '#111827', border: '#374151', ghost: 'transparent', mortar: '#030712', colon: '#60a5fa' },
+        concrete: { board: '#cbd5e1', border: '#64748b', ghost: 'transparent', mortar: '#94a3b8', colon: '#1d4ed8' },
+        blueprint: { board: '#0f294a', border: '#3b82f6', ghost: 'transparent', mortar: '#1e3a8a', colon: '#60a5fa' },
+        light: { board: '#f1f5f9', border: '#334155', ghost: 'transparent', mortar: '#cbd5e1', colon: '#1d4ed8' }
+      };
+      const bt = boardThemes[state.boardStyle] || boardThemes.slate;
+      return {
+        bg: '#0f172a',
+        board: bt.board,
+        boardBorder: bt.border,
+        ghostBar: bt.ghost,
+        barFill: '#1d4ed8',
+        brickLight: '#2563eb',
+        brickDark: '#1e3a8a',
+        mortar: bt.mortar,
+        barShadow: 'rgba(15,23,42,0.22)',
+        colon: bt.colon,
+        shirtA: '#ffffff',
+        shirtB: '#e2e8f0',
+        overallsA: '#2563eb',
+        overallsB: '#334155',
+        capA: '#1e293b',
+        capB: '#0f172a',
+        skin: '#f0c4a0',
+        skinShadow: '#d4a07a',
+        boot: '#1f2937'
+      };
+    }
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      w = window.innerWidth || document.documentElement.clientWidth || 800;
+      h = window.innerHeight || document.documentElement.clientHeight || 600;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const boardW = Math.min(w * 0.9, 860);
+      const segLen = Math.max(24, Math.min(boardW / 9.2, h * 0.16));
+      const segThick = Math.max(6, segLen * 0.21);
+      const digitW = segLen + segThick;
+      const digitH = segLen * 2 + segThick;
+      const gap = segLen * 0.42;
+      const colonW = segLen * 0.48;
+      const totalDigitsW = digitW * 4 + gap * 2 + colonW;
+
+      const startX = (w - totalDigitsW) / 2;
+      const boardH = digitH + segLen * 1.45;
+      const boardY = (h - boardH) / 2 - h * 0.04;
+
+      layout = {
+        boardX: startX - segLen * 0.55,
+        boardY,
+        boardW: totalDigitsW + segLen * 1.1,
+        boardH,
+        segLen,
+        segThick,
+        digitW,
+        digitH,
+        colonX: startX + digitW * 2 + gap + colonW / 2,
+        digitPositions: [
+          { x: startX, y: boardY + segLen * 0.55 },
+          { x: startX + digitW + gap, y: boardY + segLen * 0.55 },
+          { x: startX + digitW * 2 + gap + colonW, y: boardY + segLen * 0.55 },
+          { x: startX + digitW * 3 + gap * 2 + colonW, y: boardY + segLen * 0.55 }
+        ],
+        rackY: boardY + boardH + Math.max(28, segLen * 0.65),
+        pScale: Math.max(0.65, Math.min(1.15, segLen / 54))
+      };
+    }
+    window.addEventListener('resize', resize);
+
+    // Get center (x, y) and angle (0 = horizontal, PI/2 = vertical) of a digit segment
+    function getSegmentRect(dIdx, sIdx) {
+      const pos = layout.digitPositions[dIdx];
+      const L = layout.segLen;
+      const T = layout.segThick;
+      const x0 = pos.x + T / 2;
+      const y0 = pos.y + T / 2;
+      switch (sIdx) {
+        case 0: return { x: x0 + L / 2, y: y0, angle: 0 };             // a: top
+        case 1: return { x: x0 + L, y: y0 + L / 2, angle: Math.PI / 2 }; // b: top-right
+        case 2: return { x: x0 + L, y: y0 + L * 1.5, angle: Math.PI / 2 }; // c: bottom-right
+        case 3: return { x: x0 + L / 2, y: y0 + L * 2, angle: 0 };     // d: bottom
+        case 4: return { x: x0, y: y0 + L * 1.5, angle: Math.PI / 2 }; // e: bottom-left
+        case 5: return { x: x0, y: y0 + L / 2, angle: Math.PI / 2 };   // f: top-left
+        default: return { x: x0 + L / 2, y: y0 + L, angle: 0 };        // g: middle
+      }
+    }
+
+    function getTimeDigits(d) {
+      const hh = String(((d.getHours() + 11) % 12) + 1).padStart(2, ' ');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      return hh + mm;
+    }
+
+    const state = {
+      theme: 'light',
+      bgStyle: 'workshop',
+      boardStyle: 'slate',
+      timeOffsetMs: 0,
+      displayedDigits: '1200',
+      tasks: [], // { kind: 'add'|'remove', pos, key, state, timer, lastHit }
+      particles: [], // dust & brick rubble
+      lastTimeMs: performance.now(),
+      workers: [
+        { name: 'Sam', x: 0.35, y: 0.78, targetX: 0.35, targetY: 0.78, facing: 1, walkPhase: 0, swinging: false, swingPhase: 0, isMoving: false, task: null },
+        { name: 'Mike', x: 0.65, y: 0.78, targetX: 0.65, targetY: 0.78, facing: -1, walkPhase: 0, swinging: false, swingPhase: 0, isMoving: false, task: null }
+      ]
+    };
+
+    function spawnRubble(x, y, pal, isDestroy) {
+      const count = isDestroy ? 12 : 6;
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (isDestroy ? 45 : 22) + Math.random() * 65;
+        state.particles.push({
+          x,
+          y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - (isDestroy ? 45 : 20),
+          size: isDestroy ? (2.5 + Math.random() * 4.5) : (2 + Math.random() * 3),
+          color: isDestroy && Math.random() > 0.35 ? (Math.random() > 0.5 ? pal.brickLight : pal.brickDark) : 'rgba(203,213,225,0.85)',
+          life: 1,
+          decay: 1.2 + Math.random() * 0.9,
+          rot: Math.random() * Math.PI,
+          vRot: (Math.random() - 0.5) * 10
+        });
+      }
+    }
+
+    // Queue hammer jobs to destroy old bars and build new brick bars
+    function scheduleTransition(oldStr, newStr) {
+      const removes = [];
+      const adds = [];
+
+      for (let d = 0; d < 4; d++) {
+        const oldBits = DIGIT_MAP[oldStr[d] || ' '];
+        const newBits = DIGIT_MAP[newStr[d] || ' '];
+        for (let s = 0; s < 7; s++) {
+          if (oldBits[s] && !newBits[s]) removes.push({ d, s, pos: getSegmentRect(d, s) });
+          if (!oldBits[s] && newBits[s]) adds.push({ d, s, pos: getSegmentRect(d, s) });
+        }
+      }
+
+      const newTasks = [];
+      for (const r of removes) {
+        newTasks.push({
+          kind: 'remove',
+          pos: r.pos,
+          key: `${r.d}-${r.s}`,
+          state: 'todo',
+          timer: 0,
+          lastHit: 0
+        });
+      }
+      for (const a of adds) {
+        newTasks.push({
+          kind: 'add',
+          pos: a.pos,
+          key: `${a.d}-${a.s}`,
+          state: 'todo',
+          timer: 0,
+          lastHit: 0
+        });
+      }
+
+      state.tasks = newTasks;
+      state.displayedDigits = newStr;
+      state.pendingRemoveKeys = new Set(removes.map(r => `${r.d}-${r.s}`));
+      state.pendingAddKeys = new Set(adds.map(a => `${a.d}-${a.s}`));
+    }
+
+    function drawBar(x, y, angle, pal, isGhost, progress = 1) {
+      const L = layout.segLen;
+      const T = layout.segThick;
+      const halfL = L * 0.48;
+      const halfT = T * 0.5;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+
+      if (isGhost) {
+        ctx.fillStyle = pal.ghostBar;
+        ctx.beginPath();
+        ctx.moveTo(-halfL, 0);
+        ctx.lineTo(-halfL + halfT, -halfT);
+        ctx.lineTo(halfL - halfT, -halfT);
+        ctx.lineTo(halfL, 0);
+        ctx.lineTo(halfL - halfT, halfT);
+        ctx.lineTo(-halfL + halfT, halfT);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        return;
+      }
+
+      if (progress <= 0.02) {
+        ctx.restore();
+        return;
+      }
+
+      // Clip to hexagonal bar silhouette
+      ctx.beginPath();
+      ctx.moveTo(-halfL, 0);
+      ctx.lineTo(-halfL + halfT, -halfT);
+      ctx.lineTo(halfL - halfT, -halfT);
+      ctx.lineTo(halfL, 0);
+      ctx.lineTo(halfL - halfT, halfT);
+      ctx.lineTo(-halfL + halfT, halfT);
+      ctx.closePath();
+      ctx.clip();
+
+      // Mortar base
+      ctx.fillStyle = pal.mortar;
+      ctx.fillRect(-halfL, -halfT, halfL * 2 * progress, halfT * 2);
+
+      // Draw individual masonry bricks along the segment
+      const mortarGap = Math.max(1.2, T * 0.12);
+      const brickW = Math.max(8, L * 0.24);
+      const rows = 2;
+      const brickH = (T - mortarGap * (rows + 1)) / rows;
+      const maxX = -halfL + halfL * 2 * progress;
+
+      for (let r = 0; r < rows; r++) {
+        const yPos = -halfT + mortarGap + r * (brickH + mortarGap);
+        const offset = r % 2 === 1 ? -brickW * 0.5 : 0;
+        for (let bx = -halfL + offset; bx < maxX; bx += brickW + mortarGap) {
+          if (bx + brickW < -halfL) continue;
+          const bw = Math.min(brickW, maxX - bx);
+          if (bw <= 1) continue;
+          // Alternating subtle brick shading
+          const shade = ((Math.floor(bx / brickW) + r) % 2 === 0);
+          ctx.fillStyle = shade ? pal.barFill : pal.brickLight;
+          ctx.fillRect(bx, yPos, bw, brickH);
+          // Bottom shadow lip for depth
+          ctx.fillStyle = pal.brickDark;
+          ctx.fillRect(bx, yPos + brickH - Math.max(1, brickH * 0.22), bw, Math.max(1, brickH * 0.22));
+        }
+      }
+
+      ctx.restore();
+    }
+
+    function drawWorker(worker, s, pal, isMike) {
+      const px = worker.x * w;
+      const py = worker.y * h;
+      const dir = worker.facing;
+      const shirtColor = isMike ? pal.shirtB : pal.shirtA;
+      const overallsColor = isMike ? pal.overallsB : pal.overallsA;
+      const capColor = isMike ? pal.capB : pal.capA;
+
+      ctx.save();
+      ctx.translate(px, py);
+
+      // Soft shadow
+      ctx.fillStyle = 'rgba(15,23,42,0.18)';
+      ctx.beginPath();
+      ctx.ellipse(0, 22 * s, 14 * s, 4.5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Legs & boots
+      const stepL = worker.isMoving ? Math.sin(worker.walkPhase) * 7 * s : 0;
+      const stepR = worker.isMoving ? Math.sin(worker.walkPhase + Math.PI) * 7 * s : 0;
+      const drawLeg = (hx, fx) => {
+        ctx.strokeStyle = overallsColor;
+        ctx.lineWidth = 7.8 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(hx, -4 * s);
+        ctx.lineTo(fx, 18 * s);
+        ctx.stroke();
+        ctx.fillStyle = pal.boot;
+        ctx.beginPath();
+        ctx.ellipse(fx + dir * 2.2 * s, 20.5 * s, 5 * s, 3 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      drawLeg(-5 * s, -5 * s + stepL);
+      drawLeg(5 * s, 5 * s + stepR);
+
+      // Torso (shirt + overalls)
+      ctx.fillStyle = shirtColor;
+      ctx.beginPath();
+      roundRectSafe(ctx, -11 * s, -32 * s, 22 * s, 27 * s, 6.5 * s);
+      ctx.fill();
+
+      ctx.fillStyle = overallsColor;
+      ctx.beginPath();
+      roundRectSafe(ctx, -10 * s, -21 * s, 20 * s, 20 * s, 4 * s);
+      ctx.fill();
+      ctx.fillRect(-7.5 * s, -31 * s, 3.4 * s, 12 * s);
+      ctx.fillRect(4.1 * s, -31 * s, 3.4 * s, 12 * s);
+
+      // Brass buttons
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(-5.8 * s, -20 * s, 1.4 * s, 0, Math.PI * 2);
+      ctx.arc(5.8 * s, -20 * s, 1.4 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Head & cap
+      ctx.fillStyle = pal.skin;
+      ctx.beginPath();
+      ctx.arc(0, -41.5 * s, 8.8 * s, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.arc(dir * 4 * s, -42 * s, 1.2 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = capColor;
+      ctx.beginPath();
+      ctx.arc(0, -44.5 * s, 9 * s, Math.PI, 0, false);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(dir * 6.5 * s, -44.5 * s, 7 * s, 2.2 * s, dir * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Name tag above cap
+      ctx.font = `600 ${Math.max(9, Math.round(8.5 * s))}px Inter, sans-serif`;
+      const tw = ctx.measureText(worker.name).width;
+      const tagW = tw + 10 * s;
+      const tagH = 13 * s;
+      const tagY = -63 * s;
+      ctx.fillStyle = state.theme === 'oled' ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)';
+      ctx.strokeStyle = state.theme === 'oled' ? 'rgba(148,163,184,0.5)' : 'rgba(30,41,59,0.22)';
+      ctx.lineWidth = Math.max(1, 0.8 * s);
+      ctx.beginPath();
+      roundRectSafe(ctx, -tagW / 2, tagY, tagW, tagH, 4 * s);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = state.theme === 'oled' ? '#f8fafc' : '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(worker.name, 0, tagY + tagH / 2 + 0.5 * s);
+
+      // Back arm hanging naturally
+      ctx.strokeStyle = pal.skinShadow;
+      ctx.lineWidth = 5.5 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-10 * s * dir, -28 * s);
+      ctx.lineTo(-12 * s * dir, -10 * s);
+      ctx.stroke();
+
+      // Front arm + Hammer!
+      const swingAng = worker.swinging ? (-0.95 + Math.sin(worker.swingPhase) * 1.15) : 0.35;
+      const hx = 10 * s * dir + Math.cos(swingAng) * 14 * s * dir;
+      const hy = -28 * s + Math.sin(swingAng) * 14 * s;
+      ctx.strokeStyle = pal.skin;
+      ctx.lineWidth = 5.8 * s;
+      ctx.beginPath();
+      ctx.moveTo(10 * s * dir, -28 * s);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+
+      // Draw Hammer in hand
+      ctx.save();
+      ctx.translate(hx, hy);
+      ctx.rotate(dir * (worker.swinging ? (swingAng * 0.85 + 0.35) : 0.7));
+      // Wooden handle
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 3.2 * s;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(dir * 16 * s, -8 * s);
+      ctx.stroke();
+      // Steel hammer head
+      ctx.translate(dir * 16 * s, -8 * s);
+      ctx.rotate(dir * 0.45);
+      ctx.fillStyle = '#475569';
+      ctx.beginPath();
+      roundRectSafe(ctx, -6.5 * s, -4 * s, 13 * s, 8 * s, 1.8 * s);
+      ctx.fill();
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(-6 * s, -3.5 * s, 3.5 * s, 7 * s);
+      ctx.restore();
+
+      ctx.restore();
+    }
+
+    function updateWorkers(dt, pal) {
+      let activeCount = 0;
+      const speed = 0.28;
+      const taskDur = 1.05;
+
+      state.workers.forEach((wk, i) => {
+        if (!wk.task) {
+          const next = state.tasks.find(t => t.state === 'todo');
+          if (next) {
+            next.state = 'walk';
+            wk.task = next;
+          }
+        }
+
+        if (wk.task) {
+          activeCount++;
+          const t = wk.task;
+          const gx = (t.pos.x + (i === 0 ? -18 : 18) * layout.pScale) / w;
+          const gy = (t.pos.y + 42 * layout.pScale) / h;
+
+          const dx = gx - wk.x;
+          const dy = gy - wk.y;
+          const dist = Math.hypot(dx, dy);
+
+          if (t.state === 'walk') {
+            wk.swinging = false;
+            if (Math.abs(dx) > 0.005) wk.facing = dx > 0 ? 1 : -1;
+            if (dist > 0.015) {
+              const step = Math.min(dist, speed * dt);
+              wk.x += (dx / dist) * step;
+              wk.y += (dy / dist) * step;
+              wk.walkPhase += dt * 8.5;
+              wk.isMoving = true;
+            } else {
+              wk.isMoving = false;
+              wk.facing = t.pos.x >= wk.x * w ? 1 : -1;
+              t.state = 'hammer';
+              t.timer = 0;
+              t.lastHit = 0;
+            }
+          } else if (t.state === 'hammer') {
+            wk.isMoving = false;
+            wk.swinging = true;
+            wk.swingPhase += dt * 18;
+            t.timer += dt;
+
+            // Spawn rubble / dust on each hammer strike
+            if (t.timer - t.lastHit > 0.28) {
+              t.lastHit = t.timer;
+              spawnRubble(t.pos.x, t.pos.y, pal, t.kind === 'remove');
+            }
+
+            if (t.timer >= taskDur) {
+              if (t.kind === 'remove' && state.pendingRemoveKeys) state.pendingRemoveKeys.delete(t.key);
+              if (t.kind === 'add' && state.pendingAddKeys) state.pendingAddKeys.delete(t.key);
+              t.state = 'done';
+              wk.swinging = false;
+              wk.task = null;
+            }
+          }
+        } else {
+          wk.swinging = false;
+          const restX = i === 0 ? 0.38 : 0.62;
+          const restY = Math.min(0.88, (layout.rackY + 55 * layout.pScale) / h);
+          const dx = restX - wk.x;
+          const dy = restY - wk.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.01) {
+            const step = Math.min(dist, speed * 0.7 * dt);
+            wk.x += (dx / dist) * step;
+            wk.y += (dy / dist) * step;
+            wk.facing = dx > 0 ? 1 : -1;
+            wk.walkPhase += dt * 6;
+            wk.isMoving = true;
+          } else {
+            wk.isMoving = false;
+            wk.facing = i === 0 ? 1 : -1;
+          }
+        }
+      });
+
+      // Update rubble & dust particles
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const pt = state.particles[i];
+        pt.vy += 240 * dt;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        pt.rot += pt.vRot * dt;
+        pt.life -= pt.decay * dt;
+        if (pt.life <= 0) state.particles.splice(i, 1);
+      }
+
+      phaseBadgeEl.textContent = activeCount > 0 ? 'HAMMERING' : 'IDLE';
+    }
+
+    function drawBackground(pal, d) {
+      if (state.theme === 'oled') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+        return;
+      }
+
+      const floorY = Math.min(h * 0.88, layout.boardY + layout.boardH + Math.max(55, layout.segLen * 1.1));
+
+      if (state.bgStyle === 'blueprint') {
+        ctx.fillStyle = '#0c2340';
+        ctx.fillRect(0, 0, w, h);
+
+        // Minor & major architectural grid lines
+        const minor = 24;
+        const major = 96;
+        ctx.strokeStyle = 'rgba(147,197,253,0.12)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let x = 0; x < w; x += minor) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+        for (let y = 0; y < h; y += minor) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(147,197,253,0.28)';
+        ctx.beginPath();
+        for (let x = 0; x < w; x += major) { ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+        for (let y = 0; y < h; y += major) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
+        ctx.stroke();
+
+        // Subtle spotlight center glow
+        const g = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.65);
+        g.addColorStop(0, 'rgba(59,130,246,0.18)');
+        g.addColorStop(1, 'rgba(2,6,23,0.35)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        return;
+      }
+
+      if (state.bgStyle === 'brick') {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, w, h);
+        const bw = 54, bh = 22, gap = 3;
+        ctx.fillStyle = 'rgba(30,41,59,0.65)';
+        for (let row = 0; row * (bh + gap) < h; row++) {
+          const y = row * (bh + gap);
+          const off = (row % 2) * -(bw / 2);
+          for (let x = off; x < w; x += bw + gap) {
+            ctx.fillRect(x, y, bw, bh);
+          }
+        }
+        const g = ctx.createRadialGradient(w / 2, h / 2, 60, w / 2, h / 2, Math.max(w, h) * 0.68);
+        g.addColorStop(0, 'rgba(15,23,42,0.08)');
+        g.addColorStop(1, 'rgba(2,6,23,0.72)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        return;
+      }
+
+      if (state.bgStyle === 'sky') {
+        const hr = d.getHours() + d.getMinutes() / 60;
+        let topC = '#0f172a', botC = '#1e293b';
+        if (hr >= 5 && hr < 8) { topC = '#1e293b'; botC = '#c2410c'; }
+        else if (hr >= 8 && hr < 17) { topC = '#1d4ed8'; botC = '#93c5fd'; }
+        else if (hr >= 17 && hr < 20) { topC = '#312e81'; botC = '#ea580c'; }
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, topC);
+        g.addColorStop(1, botC);
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        return;
+      }
+
+      if (state.bgStyle === 'studio') {
+        const g = ctx.createRadialGradient(w / 2, h * 0.44, 40, w / 2, h * 0.5, Math.max(w, h) * 0.72);
+        g.addColorStop(0, '#334155');
+        g.addColorStop(1, '#090d14');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        return;
+      }
+
+      // Default: Concrete Workshop
+      const wallGrad = ctx.createRadialGradient(w / 2, h * 0.38, 40, w / 2, h * 0.45, Math.max(w, h) * 0.72);
+      wallGrad.addColorStop(0, '#1e293b');
+      wallGrad.addColorStop(1, '#0b1120');
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Floor plane
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, floorY, w, h - floorY);
+
+      // Subtle painted safety stripe along the floor edge
+      ctx.fillStyle = 'rgba(245,158,11,0.28)';
+      ctx.fillRect(0, floorY, w, 4);
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - state.lastTimeMs) / 1000);
+      state.lastTimeMs = now;
+      const pal = getPalette();
+
+      const d = new Date(Date.now() + state.timeOffsetMs);
+      const targetStr = getTimeDigits(d);
+
+      if (targetStr !== state.displayedDigits && !state.tasks.some(t => t.state !== 'done')) {
+        scheduleTransition(state.displayedDigits, targetStr);
+      }
+
+      updateWorkers(dt, pal);
+
+      // Draw background
+      drawBackground(pal, d);
+
+      // Clock board housing
+      ctx.save();
+      ctx.fillStyle = pal.board;
+      ctx.strokeStyle = pal.boardBorder;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      roundRectSafe(ctx, layout.boardX, layout.boardY, layout.boardW, layout.boardH, 24);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Ghost 8-bar slots + brick bars
+      for (let i = 0; i < 4; i++) {
+        const bits = DIGIT_MAP[state.displayedDigits[i] || ' '];
+        for (let s = 0; s < 7; s++) {
+          const rect = getSegmentRect(i, s);
+          drawBar(rect.x, rect.y, rect.angle, pal, true, 1);
+          const key = `${i}-${s}`;
+          const activeTask = state.tasks.find(t => t.key === key && t.state === 'hammer');
+
+          if (activeTask) {
+            const p = Math.min(1, activeTask.timer / 1.05);
+            const barProg = activeTask.kind === 'add' ? p : (1 - p);
+            drawBar(rect.x, rect.y, rect.angle, pal, false, barProg);
+          } else {
+            const isBeingRemoved = state.pendingRemoveKeys && state.pendingRemoveKeys.has(key);
+            const isWaitingToAdd = state.pendingAddKeys && state.pendingAddKeys.has(key);
+            if ((bits[s] && !isWaitingToAdd) || isBeingRemoved) {
+              drawBar(rect.x, rect.y, rect.angle, pal, false, 1);
+            }
+          }
+        }
+      }
+
+      // Blinking colon
+      const colonOn = Math.floor(d.getMilliseconds() / 500) === 0;
+      ctx.fillStyle = colonOn ? pal.colon : pal.ghostBar;
+      const cR = Math.max(4, layout.segThick * 0.48);
+      ctx.beginPath();
+      ctx.arc(layout.colonX, layout.boardY + layout.boardH * 0.36, cR, 0, Math.PI * 2);
+      ctx.arc(layout.colonX, layout.boardY + layout.boardH * 0.64, cR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flying brick rubble & dust particles
+      for (const pt of state.particles) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, pt.life);
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size * 0.7);
+        ctx.restore();
+      }
+
+      // Workers
+      drawWorker(state.workers[0], layout.pScale, pal, false);
+      drawWorker(state.workers[1], layout.pScale, pal, true);
+
+      // Update time pill
+      const hh = ((d.getHours() + 11) % 12) + 1;
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      timeBadgeEl.textContent = `${hh}:${mm}`;
+
+      requestAnimationFrame(render);
+    }
+
+    // Controls wiring
+    controlsToggle.addEventListener('click', () => {
+      controlsPanel.classList.toggle('hidden');
+    });
+    themeBtn.addEventListener('click', () => {
+      state.theme = state.theme === 'light' ? 'oled' : 'light';
+      themeBtn.textContent = state.theme === 'light' ? 'Theme: Light' : 'Theme: OLED';
+    });
+    bgSelect.addEventListener('change', (e) => {
+      state.bgStyle = e.target.value;
+    });
+    boardSelect.addEventListener('change', (e) => {
+      state.boardStyle = e.target.value;
+    });
+    nextMinBtn.addEventListener('click', () => {
+      const oldStr = state.displayedDigits;
+      state.timeOffsetMs += 60000;
+      const newStr = getTimeDigits(new Date(Date.now() + state.timeOffsetMs));
+      scheduleTransition(oldStr, newStr);
+    });
+    hourChangeBtn.addEventListener('click', () => {
+      const oldStr = state.displayedDigits;
+      const nowD = new Date(Date.now() + state.timeOffsetMs);
+      const minsToHour = 60 - nowD.getMinutes();
+      state.timeOffsetMs += minsToHour * 60000;
+      const newStr = getTimeDigits(new Date(Date.now() + state.timeOffsetMs));
+      scheduleTransition(oldStr, newStr);
+    });
+
+    // Screen Wake Lock
+    let wakeLock = null;
+    let wakeLockEnabled = false;
+    async function requestWakeLock() {
+      if (!('wakeLock' in navigator)) {
+        wakeLockBtn.textContent = 'Wake Lock Unsupported';
+        return;
+      }
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLockBtn.textContent = 'Keep Screen Awake: On';
+        wakeLockBtn.classList.remove('bg-slate-100', 'text-slate-700');
+        wakeLockBtn.classList.add('bg-emerald-600', 'text-white');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } catch {
+        wakeLockEnabled = false;
+        wakeLockBtn.textContent = 'Keep Screen Awake: Off';
+        wakeLockBtn.classList.add('bg-slate-100', 'text-slate-700');
+        wakeLockBtn.classList.remove('bg-emerald-600', 'text-white');
+      }
+    }
+    wakeLockBtn.addEventListener('click', async () => {
+      if (!wakeLockEnabled) {
+        wakeLockEnabled = true;
+        await requestWakeLock();
+      } else {
+        wakeLockEnabled = false;
+        if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+        wakeLockBtn.textContent = 'Keep Screen Awake: Off';
+        wakeLockBtn.classList.add('bg-slate-100', 'text-slate-700');
+        wakeLockBtn.classList.remove('bg-emerald-600', 'text-white');
+      }
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (wakeLockEnabled && document.visibilityState === 'visible') requestWakeLock();
+    });
+
+    // Initialize immediately
+    resize();
+    state.displayedDigits = getTimeDigits(new Date());
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
