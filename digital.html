@@ -24,6 +24,7 @@
 </head>
 <body class="relative w-full h-full overflow-hidden">
 
+  <!-- Main full-viewport clock canvas -->
   <canvas id="clockCanvas"></canvas>
 
   <!-- Top-left status badges -->
@@ -77,6 +78,28 @@
           <option value="light">Light White</option>
         </select>
       </div>
+      <!-- 5 Number Color Options -->
+      <div class="rounded-xl bg-slate-100 px-3 py-2 space-y-1.5">
+        <span class="block text-xs font-medium text-slate-700">Number Color</span>
+        <div id="numColorGroup" class="flex items-center justify-between gap-1.5">
+          <button type="button" data-num-color="blue" title="Classic Blue" aria-label="Classic Blue" class="num-color-btn w-7 h-7 rounded-full bg-blue-600 ring-2 ring-offset-2 ring-slate-900 transition active:scale-90"></button>
+          <button type="button" data-num-color="red" title="Crimson Red" aria-label="Crimson Red" class="num-color-btn w-7 h-7 rounded-full bg-red-600 transition active:scale-90"></button>
+          <button type="button" data-num-color="green" title="Emerald Green" aria-label="Emerald Green" class="num-color-btn w-7 h-7 rounded-full bg-emerald-600 transition active:scale-90"></button>
+          <button type="button" data-num-color="amber" title="Amber Gold" aria-label="Amber Gold" class="num-color-btn w-7 h-7 rounded-full bg-amber-500 transition active:scale-90"></button>
+          <button type="button" data-num-color="purple" title="Violet Purple" aria-label="Violet Purple" class="num-color-btn w-7 h-7 rounded-full bg-violet-600 transition active:scale-90"></button>
+        </div>
+      </div>
+      <!-- 5 Background Color Options -->
+      <div class="rounded-xl bg-slate-100 px-3 py-2 space-y-1.5">
+        <span class="block text-xs font-medium text-slate-700">Background Color</span>
+        <div id="bgColorGroup" class="flex items-center justify-between gap-1.5">
+          <button type="button" data-bg-color="midnight" title="Midnight Slate" aria-label="Midnight Slate" class="bg-color-btn w-7 h-7 rounded-full bg-slate-800 ring-2 ring-offset-2 ring-slate-900 transition active:scale-90"></button>
+          <button type="button" data-bg-color="ocean" title="Deep Ocean" aria-label="Deep Ocean" class="bg-color-btn w-7 h-7 rounded-full bg-sky-900 transition active:scale-90"></button>
+          <button type="button" data-bg-color="forest" title="Dark Forest" aria-label="Dark Forest" class="bg-color-btn w-7 h-7 rounded-full bg-emerald-900 transition active:scale-90"></button>
+          <button type="button" data-bg-color="burgundy" title="Warm Burgundy" aria-label="Warm Burgundy" class="bg-color-btn w-7 h-7 rounded-full bg-red-950 transition active:scale-90"></button>
+          <button type="button" data-bg-color="plum" title="Royal Plum" aria-label="Royal Plum" class="bg-color-btn w-7 h-7 rounded-full bg-violet-950 transition active:scale-90"></button>
+        </div>
+      </div>
       <button id="wakeLockBtn" class="w-full rounded-xl py-2 px-3 text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
         Keep Screen Awake: Off
       </button>
@@ -97,16 +120,35 @@
     const bgSelect = document.getElementById('bgSelect');
     const boardSelect = document.getElementById('boardSelect');
     const wakeLockBtn = document.getElementById('wakeLockBtn');
+    const numColorButtons = document.querySelectorAll('.num-color-btn');
+    const bgColorButtons = document.querySelectorAll('.bg-color-btn');
+
+    // 5 color palettes for digit bricks, colon, and explosion shockwaves
+    const NUMBER_COLORS = {
+      blue:   { barFill: '#1d4ed8', brickLight: '#3b82f6', brickDark: '#1e3a8a', colon: '#3b82f6', shockwave: '#93c5fd', shadow: 'rgba(59,130,246,0.28)' },
+      red:    { barFill: '#b91c1c', brickLight: '#ef4444', brickDark: '#7f1d1d', colon: '#ef4444', shockwave: '#fca5a5', shadow: 'rgba(239,68,68,0.28)' },
+      green:  { barFill: '#15803d', brickLight: '#22c55e', brickDark: '#14532d', colon: '#22c55e', shockwave: '#86efac', shadow: 'rgba(34,197,94,0.28)' },
+      amber:  { barFill: '#b45309', brickLight: '#f59e0b', brickDark: '#78350f', colon: '#f59e0b', shockwave: '#fcd34d', shadow: 'rgba(245,158,11,0.28)' },
+      purple: { barFill: '#6d28d9', brickLight: '#8b5cf6', brickDark: '#4c1d95', colon: '#8b5cf6', shockwave: '#c4b5fd', shadow: 'rgba(139,92,246,0.28)' }
+    };
+
+    // 5 color palettes for the room/backdrop wall & floor
+    const BG_COLORS = {
+      midnight: { wallLight: '#1e293b', wallDark: '#0b1120', floor: '#0f172a', brick: 'rgba(30,41,59,0.65)', stripe: 'rgba(245,158,11,0.28)', studioCenter: '#334155', studioEdge: '#090d14' },
+      ocean:    { wallLight: '#0c4a6e', wallDark: '#082f49', floor: '#062033', brick: 'rgba(12,74,110,0.65)', stripe: 'rgba(56,189,248,0.32)', studioCenter: '#0369a1', studioEdge: '#041b2d' },
+      forest:   { wallLight: '#14532d', wallDark: '#052e16', floor: '#041f0f', brick: 'rgba(20,83,45,0.65)', stripe: 'rgba(52,211,153,0.30)', studioCenter: '#166534', studioEdge: '#031a0d' },
+      burgundy: { wallLight: '#7f1d1d', wallDark: '#3b0a0a', floor: '#260606', brick: 'rgba(127,29,29,0.60)', stripe: 'rgba(251,146,60,0.32)', studioCenter: '#991b1b', studioEdge: '#220505' },
+      plum:     { wallLight: '#4c1d95', wallDark: '#1e0b3a', floor: '#140726', brick: 'rgba(76,29,149,0.60)', stripe: 'rgba(192,132,252,0.32)', studioCenter: '#5b21b6', studioEdge: '#120624' }
+    };
 
     let w = 800, h = 600, dpr = 1;
     let layout = {
       boardX: 0, boardY: 0, boardW: 600, boardH: 240,
       segLen: 60, segThick: 12, digitW: 72, digitH: 132,
-      digitPositions: [], rackY: 0, pScale: 1
+      digitPositions: [], rackY: 0, pileX: 400, pileY: 460, pScale: 1
     };
 
-    // Classic 7-segment "figure 8" map per digit (a, b, c, d, e, f, g)
-    // a: top, b: top-right, c: bottom-right, d: bottom, e: bottom-left, f: top-left, g: middle
+    // Classic 7-segment map per digit (a, b, c, d, e, f, g)
     const DIGIT_MAP = {
       '0': [1, 1, 1, 1, 1, 1, 0],
       '1': [0, 1, 1, 0, 0, 0, 0],
@@ -121,7 +163,7 @@
       ' ': [0, 0, 0, 0, 0, 0, 0]
     };
 
-    // Round rect fallback for older browsers
+    // Safe rounded-rectangle path helper
     function roundRectSafe(c, x, y, width, height, r) {
       if (typeof c.roundRect === 'function') {
         c.roundRect(x, y, width, height, r);
@@ -137,18 +179,20 @@
     }
 
     function getPalette() {
+      const nc = NUMBER_COLORS[state.numberColor] || NUMBER_COLORS.blue;
       if (state.theme === 'oled') {
         return {
           bg: '#000000',
           board: '#090d14',
           boardBorder: '#1e293b',
           ghostBar: 'transparent',
-          barFill: '#1d4ed8',
-          brickLight: '#3b82f6',
-          brickDark: '#1e3a8a',
+          barFill: nc.barFill,
+          brickLight: nc.brickLight,
+          brickDark: nc.brickDark,
           mortar: '#1e293b',
-          barShadow: 'rgba(59,130,246,0.28)',
-          colon: '#3b82f6',
+          barShadow: nc.shadow,
+          colon: nc.colon,
+          shockwave: nc.shockwave,
           shirtA: '#cbd5e1',
           shirtB: '#94a3b8',
           overallsA: '#1e3a5f',
@@ -161,11 +205,11 @@
         };
       }
       const boardThemes = {
-        slate: { board: '#1e293b', border: '#475569', ghost: 'transparent', mortar: '#0f172a', colon: '#3b82f6' },
-        charcoal: { board: '#111827', border: '#374151', ghost: 'transparent', mortar: '#030712', colon: '#60a5fa' },
-        concrete: { board: '#cbd5e1', border: '#64748b', ghost: 'transparent', mortar: '#94a3b8', colon: '#1d4ed8' },
-        blueprint: { board: '#0f294a', border: '#3b82f6', ghost: 'transparent', mortar: '#1e3a8a', colon: '#60a5fa' },
-        light: { board: '#f1f5f9', border: '#334155', ghost: 'transparent', mortar: '#cbd5e1', colon: '#1d4ed8' }
+        slate: { board: '#1e293b', border: '#475569', ghost: 'transparent', mortar: '#0f172a' },
+        charcoal: { board: '#111827', border: '#374151', ghost: 'transparent', mortar: '#030712' },
+        concrete: { board: '#cbd5e1', border: '#64748b', ghost: 'transparent', mortar: '#94a3b8' },
+        blueprint: { board: '#0f294a', border: '#3b82f6', ghost: 'transparent', mortar: '#1e3a8a' },
+        light: { board: '#f1f5f9', border: '#334155', ghost: 'transparent', mortar: '#cbd5e1' }
       };
       const bt = boardThemes[state.boardStyle] || boardThemes.slate;
       return {
@@ -173,12 +217,13 @@
         board: bt.board,
         boardBorder: bt.border,
         ghostBar: bt.ghost,
-        barFill: '#1d4ed8',
-        brickLight: '#2563eb',
-        brickDark: '#1e3a8a',
+        barFill: nc.barFill,
+        brickLight: nc.brickLight,
+        brickDark: nc.brickDark,
         mortar: bt.mortar,
         barShadow: 'rgba(15,23,42,0.22)',
-        colon: bt.colon,
+        colon: nc.colon,
+        shockwave: nc.shockwave,
         shirtA: '#ffffff',
         shirtB: '#e2e8f0',
         overallsA: '#2563eb',
@@ -200,7 +245,7 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       const boardW = Math.min(w * 0.9, 860);
-      const segLen = Math.max(24, Math.min(boardW / 9.2, h * 0.16));
+      const segLen = Math.max(24, Math.min(boardW / 9.2, h * 0.155));
       const segThick = Math.max(6, segLen * 0.21);
       const digitW = segLen + segThick;
       const digitH = segLen * 2 + segThick;
@@ -210,7 +255,8 @@
 
       const startX = (w - totalDigitsW) / 2;
       const boardH = digitH + segLen * 1.45;
-      const boardY = (h - boardH) / 2 - h * 0.04;
+      const boardY = (h - boardH) / 2 - h * 0.06;
+      const rackY = boardY + boardH + Math.max(28, segLen * 0.65);
 
       layout = {
         boardX: startX - segLen * 0.55,
@@ -228,7 +274,9 @@
           { x: startX + digitW * 2 + gap + colonW, y: boardY + segLen * 0.55 },
           { x: startX + digitW * 3 + gap * 2 + colonW, y: boardY + segLen * 0.55 }
         ],
-        rackY: boardY + boardH + Math.max(28, segLen * 0.65),
+        rackY,
+        pileX: w * 0.5,
+        pileY: Math.min(h * 0.90, rackY + Math.max(38, segLen * 0.72)),
         pScale: Math.max(0.65, Math.min(1.15, segLen / 54))
       };
     }
@@ -262,38 +310,96 @@
       theme: 'light',
       bgStyle: 'workshop',
       boardStyle: 'slate',
+      numberColor: 'blue',
+      bgColor: 'midnight',
       timeOffsetMs: 0,
       displayedDigits: '1200',
-      tasks: [], // { kind: 'add'|'remove', pos, key, state, timer, lastHit }
-      particles: [], // dust & brick rubble
+      tasks: [],           // ordered jobs: deliver -> remove -> add
+      pileCount: 0,        // spare brick lines stacked near the clock
+      segmentDamage: {},   // key -> { hits, shakeTimer }
+      particles: [],       // brick chunks & dust
+      shockwaves: [],      // radial burst rings when a line explodes
+      pendingRemoveKeys: new Set(),
+      pendingAddKeys: new Set(),
       lastTimeMs: performance.now(),
       workers: [
-        { name: 'Sam', x: 0.35, y: 0.78, targetX: 0.35, targetY: 0.78, facing: 1, walkPhase: 0, swinging: false, swingPhase: 0, isMoving: false, task: null },
-        { name: 'Mike', x: 0.65, y: 0.78, targetX: 0.65, targetY: 0.78, facing: -1, walkPhase: 0, swinging: false, swingPhase: 0, isMoving: false, task: null }
+        {
+          name: 'Sam', x: 0.34, y: 0.84, facing: 1, walkPhase: 0,
+          swinging: false, swingAngle: 0.35, isMoving: false,
+          carryingBar: false, task: null
+        },
+        {
+          name: 'Mike', x: 0.66, y: 0.84, facing: -1, walkPhase: 0,
+          swinging: false, swingAngle: 0.35, isMoving: false,
+          carryingBar: false, task: null
+        }
       ]
     };
 
-    function spawnRubble(x, y, pal, isDestroy) {
-      const count = isDestroy ? 12 : 6;
+    // Spawn chips on mallet hits or a huge brick explosion on the final strike
+    function spawnRubble(x, y, pal, mode, angle = 0) {
+      if (mode === 'explode') {
+        const halfL = layout.segLen * 0.44;
+        const cosA = Math.cos(angle);
+        const sinA = Math.sin(angle);
+
+        // Bright shockwave ring
+        state.shockwaves.push({
+          x, y, radius: 6, maxRadius: layout.segLen * 1.15, life: 1
+        });
+
+        // Dramatic burst of brick chunks along the entire bar length
+        for (let i = 0; i < 34; i++) {
+          const along = (Math.random() - 0.5) * 2 * halfL;
+          const ox = x + cosA * along;
+          const oy = y + sinA * along;
+          const ang = Math.random() * Math.PI * 2;
+          const spd = 75 + Math.random() * 175;
+          const isBrick = Math.random() > 0.22;
+          state.particles.push({
+            x: ox,
+            y: oy,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - 70 - Math.random() * 45,
+            size: isBrick ? (4 + Math.random() * 6.5) : (3 + Math.random() * 4.5),
+            color: isBrick
+              ? (Math.random() > 0.45 ? pal.brickLight : (Math.random() > 0.5 ? pal.barFill : pal.brickDark))
+              : 'rgba(226,232,240,0.9)',
+            life: 1,
+            decay: 0.65 + Math.random() * 0.55,
+            rot: Math.random() * Math.PI,
+            vRot: (Math.random() - 0.5) * 14
+          });
+        }
+        return;
+      }
+
+      const isHit = mode === 'hit';
+      const count = isHit ? 9 : 5;
       for (let i = 0; i < count; i++) {
         const ang = Math.random() * Math.PI * 2;
-        const spd = (isDestroy ? 45 : 22) + Math.random() * 65;
+        const spd = (isHit ? 42 : 18) + Math.random() * 55;
         state.particles.push({
           x,
           y,
           vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd - (isDestroy ? 45 : 20),
-          size: isDestroy ? (2.5 + Math.random() * 4.5) : (2 + Math.random() * 3),
-          color: isDestroy && Math.random() > 0.35 ? (Math.random() > 0.5 ? pal.brickLight : pal.brickDark) : 'rgba(203,213,225,0.85)',
+          vy: Math.sin(ang) * spd - (isHit ? 38 : 16),
+          size: isHit ? (2.5 + Math.random() * 3.8) : (1.8 + Math.random() * 2.6),
+          color: isHit && Math.random() > 0.35
+            ? (Math.random() > 0.5 ? pal.brickLight : pal.brickDark)
+            : 'rgba(203,213,225,0.85)',
           life: 1,
-          decay: 1.2 + Math.random() * 0.9,
+          decay: 1.0 + Math.random() * 0.7,
           rot: Math.random() * Math.PI,
-          vRot: (Math.random() - 0.5) * 10
+          vRot: (Math.random() - 0.5) * 9
         });
       }
     }
 
-    // Queue hammer jobs to destroy old bars and build new brick bars
+    // Queue slow, staged jobs:
+    // 1) Deliver new bars from off-screen to the supply pile near the clock
+    // 2) Smash old bars with 3 mallet hits until they explode
+    // 3) Carry new bars from the pile to the clock and tap them into place
     function scheduleTransition(oldStr, newStr) {
       const removes = [];
       const adds = [];
@@ -302,30 +408,57 @@
         const oldBits = DIGIT_MAP[oldStr[d] || ' '];
         const newBits = DIGIT_MAP[newStr[d] || ' '];
         for (let s = 0; s < 7; s++) {
-          if (oldBits[s] && !newBits[s]) removes.push({ d, s, pos: getSegmentRect(d, s) });
-          if (!oldBits[s] && newBits[s]) adds.push({ d, s, pos: getSegmentRect(d, s) });
+          if (oldBits[s] && !newBits[s]) removes.push({ d, s });
+          if (!oldBits[s] && newBits[s]) adds.push({ d, s });
         }
       }
 
+      // Reset current worker jobs cleanly
+      for (const wk of state.workers) {
+        wk.task = null;
+        wk.swinging = false;
+        wk.carryingBar = false;
+      }
+
       const newTasks = [];
+      state.segmentDamage = {};
+
+      // Only deliver as many extra bars as needed beyond what's already in the pile
+      const neededDeliveries = Math.max(0, adds.length - state.pileCount);
+      for (let i = 0; i < neededDeliveries; i++) {
+        newTasks.push({
+          kind: 'deliver',
+          side: i % 2 === 0 ? 'left' : 'right',
+          state: 'todo',
+          timer: 0
+        });
+      }
+
       for (const r of removes) {
         newTasks.push({
           kind: 'remove',
-          pos: r.pos,
+          d: r.d,
+          s: r.s,
           key: `${r.d}-${r.s}`,
           state: 'todo',
-          timer: 0,
-          lastHit: 0
+          hits: 0,
+          hitsNeeded: 3,
+          swingCycle: 0,
+          hitFired: false
         });
       }
+
       for (const a of adds) {
         newTasks.push({
           kind: 'add',
-          pos: a.pos,
+          d: a.d,
+          s: a.s,
           key: `${a.d}-${a.s}`,
           state: 'todo',
-          timer: 0,
-          lastHit: 0
+          hits: 0,
+          hitsNeeded: 2,
+          swingCycle: 0,
+          hitFired: false
         });
       }
 
@@ -335,14 +468,15 @@
       state.pendingAddKeys = new Set(adds.map(a => `${a.d}-${a.s}`));
     }
 
-    function drawBar(x, y, angle, pal, isGhost, progress = 1) {
+    // Draw a single masonry brick segment (with optional crack lines & impact shake)
+    function drawBar(x, y, angle, pal, isGhost, progress = 1, cracks = 0, shakeX = 0, shakeY = 0) {
       const L = layout.segLen;
       const T = layout.segThick;
       const halfL = L * 0.48;
       const halfT = T * 0.5;
 
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(x + shakeX, y + shakeY);
       ctx.rotate(angle);
 
       if (isGhost) {
@@ -380,7 +514,7 @@
       ctx.fillStyle = pal.mortar;
       ctx.fillRect(-halfL, -halfT, halfL * 2 * progress, halfT * 2);
 
-      // Draw individual masonry bricks along the segment
+      // Individual masonry bricks
       const mortarGap = Math.max(1.2, T * 0.12);
       const brickW = Math.max(8, L * 0.24);
       const rows = 2;
@@ -394,19 +528,73 @@
           if (bx + brickW < -halfL) continue;
           const bw = Math.min(brickW, maxX - bx);
           if (bw <= 1) continue;
-          // Alternating subtle brick shading
           const shade = ((Math.floor(bx / brickW) + r) % 2 === 0);
           ctx.fillStyle = shade ? pal.barFill : pal.brickLight;
           ctx.fillRect(bx, yPos, bw, brickH);
-          // Bottom shadow lip for depth
           ctx.fillStyle = pal.brickDark;
           ctx.fillRect(bx, yPos + brickH - Math.max(1, brickH * 0.22), bw, Math.max(1, brickH * 0.22));
         }
       }
 
+      // Draw progressive fracture cracks after mallet hits
+      if (cracks >= 1) {
+        ctx.strokeStyle = 'rgba(15,23,42,0.88)';
+        ctx.lineWidth = Math.max(1.3, T * 0.12);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-halfL * 0.18, -halfT);
+        ctx.lineTo(-halfL * 0.04, -halfT * 0.1);
+        ctx.lineTo(-halfL * 0.14, halfT * 0.65);
+        ctx.moveTo(-halfL * 0.04, -halfT * 0.1);
+        ctx.lineTo(halfL * 0.14, halfT * 0.35);
+        ctx.stroke();
+      }
+      if (cracks >= 2) {
+        ctx.strokeStyle = 'rgba(248,250,252,0.75)';
+        ctx.lineWidth = Math.max(1.4, T * 0.11);
+        ctx.beginPath();
+        ctx.moveTo(halfL * 0.25, -halfT);
+        ctx.lineTo(halfL * 0.12, 0);
+        ctx.lineTo(halfL * 0.30, halfT);
+        ctx.moveTo(-halfL * 0.42, halfT);
+        ctx.lineTo(-halfL * 0.28, -halfT * 0.2);
+        ctx.lineTo(-halfL * 0.08, -halfT * 0.85);
+        ctx.stroke();
+      }
+
       ctx.restore();
     }
 
+    // Draw the stacked pile of spare brick lines near the clock
+    function drawSupplyPile(pal) {
+      if (state.pileCount <= 0) return;
+      const baseX = layout.pileX;
+      const baseY = layout.pileY;
+      const T = layout.segThick;
+      const L = layout.segLen;
+
+      // Ground shadow under the pile
+      ctx.save();
+      ctx.fillStyle = 'rgba(2,6,23,0.34)';
+      ctx.beginPath();
+      ctx.ellipse(baseX, baseY + T * 0.65, L * 0.68, T * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Stack bars in a neat pyramid/pile (max 14 drawn visibly)
+      const count = Math.min(state.pileCount, 14);
+      const cols = 2;
+      for (let i = 0; i < count; i++) {
+        const row = Math.floor(i / cols);
+        const col = i % cols;
+        const offsetX = (col === 0 ? -L * 0.14 : L * 0.14) + ((row % 2) * 4 - 2);
+        const offsetY = -row * (T * 0.86);
+        const tilt = ((i * 37) % 9 - 4) * 0.012;
+        drawBar(baseX + offsetX, baseY + offsetY, tilt, pal, false, 1);
+      }
+    }
+
+    // Draw a worker with a chunky wooden/rubber mallet (or carrying a fresh brick bar)
     function drawWorker(worker, s, pal, isMike) {
       const px = worker.x * w;
       const py = worker.y * h;
@@ -418,15 +606,15 @@
       ctx.save();
       ctx.translate(px, py);
 
-      // Soft shadow
+      // Ground shadow
       ctx.fillStyle = 'rgba(15,23,42,0.18)';
       ctx.beginPath();
       ctx.ellipse(0, 22 * s, 14 * s, 4.5 * s, 0, 0, Math.PI * 2);
       ctx.fill();
 
       // Legs & boots
-      const stepL = worker.isMoving ? Math.sin(worker.walkPhase) * 7 * s : 0;
-      const stepR = worker.isMoving ? Math.sin(worker.walkPhase + Math.PI) * 7 * s : 0;
+      const stepL = worker.isMoving ? Math.sin(worker.walkPhase) * 6.5 * s : 0;
+      const stepR = worker.isMoving ? Math.sin(worker.walkPhase + Math.PI) * 6.5 * s : 0;
       const drawLeg = (hx, fx) => {
         ctx.strokeStyle = overallsColor;
         ctx.lineWidth = 7.8 * s;
@@ -500,137 +688,398 @@
       ctx.textBaseline = 'middle';
       ctx.fillText(worker.name, 0, tagY + tagH / 2 + 0.5 * s);
 
-      // Back arm hanging naturally
-      ctx.strokeStyle = pal.skinShadow;
-      ctx.lineWidth = 5.5 * s;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-10 * s * dir, -28 * s);
-      ctx.lineTo(-12 * s * dir, -10 * s);
-      ctx.stroke();
+      if (worker.carryingBar) {
+        // Two-handed carry pose holding a new brick line across the chest
+        const carryY = -20 * s + (worker.isMoving ? Math.sin(worker.walkPhase * 2) * 1.4 * s : 0);
 
-      // Front arm + Hammer!
-      const swingAng = worker.swinging ? (-0.95 + Math.sin(worker.swingPhase) * 1.15) : 0.35;
-      const hx = 10 * s * dir + Math.cos(swingAng) * 14 * s * dir;
-      const hy = -28 * s + Math.sin(swingAng) * 14 * s;
-      ctx.strokeStyle = pal.skin;
-      ctx.lineWidth = 5.8 * s;
-      ctx.beginPath();
-      ctx.moveTo(10 * s * dir, -28 * s);
-      ctx.lineTo(hx, hy);
-      ctx.stroke();
+        // Back arm reaching forward to support the bar
+        ctx.strokeStyle = pal.skinShadow;
+        ctx.lineWidth = 5.5 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-9 * s * dir, -28 * s);
+        ctx.lineTo(6 * s * dir, carryY + 2 * s);
+        ctx.stroke();
 
-      // Draw Hammer in hand
-      ctx.save();
-      ctx.translate(hx, hy);
-      ctx.rotate(dir * (worker.swinging ? (swingAng * 0.85 + 0.35) : 0.7));
-      // Wooden handle
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 3.2 * s;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(dir * 16 * s, -8 * s);
-      ctx.stroke();
-      // Steel hammer head
-      ctx.translate(dir * 16 * s, -8 * s);
-      ctx.rotate(dir * 0.45);
-      ctx.fillStyle = '#475569';
-      ctx.beginPath();
-      roundRectSafe(ctx, -6.5 * s, -4 * s, 13 * s, 8 * s, 1.8 * s);
-      ctx.fill();
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(-6 * s, -3.5 * s, 3.5 * s, 7 * s);
-      ctx.restore();
+        // Draw the carried brick line in front of the torso
+        drawBar(dir * 6 * s, carryY, dir * -0.05, pal, false, 1);
+
+        // Front arm cradling the bar
+        ctx.strokeStyle = pal.skin;
+        ctx.lineWidth = 5.8 * s;
+        ctx.beginPath();
+        ctx.moveTo(9 * s * dir, -28 * s);
+        ctx.lineTo(12 * s * dir, carryY + 2 * s);
+        ctx.stroke();
+
+        // Hand gripping the bar
+        ctx.fillStyle = pal.skin;
+        ctx.beginPath();
+        ctx.arc(12 * s * dir, carryY + 2 * s, 3.2 * s, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Back arm hanging naturally
+        ctx.strokeStyle = pal.skinShadow;
+        ctx.lineWidth = 5.5 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-10 * s * dir, -28 * s);
+        ctx.lineTo(-12 * s * dir, -10 * s);
+        ctx.stroke();
+
+        // Front arm + chunky Mallet
+        const swingAng = worker.swinging ? worker.swingAngle : 0.42;
+        const hx = 10 * s * dir + Math.cos(swingAng) * 14 * s * dir;
+        const hy = -28 * s + Math.sin(swingAng) * 14 * s;
+        ctx.strokeStyle = pal.skin;
+        ctx.lineWidth = 5.8 * s;
+        ctx.beginPath();
+        ctx.moveTo(10 * s * dir, -28 * s);
+        ctx.lineTo(hx, hy);
+        ctx.stroke();
+
+        // Draw oversized wooden Mallet in hand (handle along -Y, barrel head perpendicular)
+        ctx.save();
+        ctx.translate(hx, hy);
+        ctx.scale(dir, 1);
+        ctx.rotate(worker.swinging ? (swingAng + 1.05) : 0.68);
+
+        // Tapered wooden handle passing through the mallet head
+        ctx.fillStyle = '#b45309';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 0.9 * s;
+        ctx.beginPath();
+        ctx.moveTo(-2.3 * s, 6 * s);
+        ctx.lineTo(2.3 * s, 6 * s);
+        ctx.lineTo(1.8 * s, -28 * s);
+        ctx.lineTo(-1.8 * s, -28 * s);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Handle grip highlight
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(-1.1 * s, -16 * s, 1.1 * s, 20 * s);
+
+        // Big cylindrical wooden mallet head centered perpendicular at the top of the handle
+        const headY = -22 * s;
+        const halfW = 13.5 * s;
+        const halfH = 7.4 * s;
+
+        // Barrel body with curved top/bottom silhouette
+        const woodGrad = ctx.createLinearGradient(0, headY - halfH, 0, headY + halfH);
+        woodGrad.addColorStop(0, '#d97706');
+        woodGrad.addColorStop(0.45, '#92400e');
+        woodGrad.addColorStop(1, '#5c2808');
+
+        ctx.fillStyle = woodGrad;
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 1.2 * s;
+        ctx.beginPath();
+        ctx.moveTo(-halfW, headY - halfH * 0.88);
+        ctx.quadraticCurveTo(0, headY - halfH * 1.18, halfW, headY - halfH * 0.88);
+        ctx.lineTo(halfW, headY + halfH * 0.88);
+        ctx.quadraticCurveTo(0, headY + halfH * 1.18, -halfW, headY + halfH * 0.88);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Subtle wood-grain streaks across the barrel
+        ctx.strokeStyle = 'rgba(254,243,199,0.22)';
+        ctx.lineWidth = 0.9 * s;
+        ctx.beginPath();
+        ctx.moveTo(-halfW + 3 * s, headY - 2.6 * s);
+        ctx.quadraticCurveTo(0, headY - 3.6 * s, halfW - 3 * s, headY - 2.6 * s);
+        ctx.moveTo(-halfW + 4 * s, headY + 1.8 * s);
+        ctx.quadraticCurveTo(0, headY + 2.4 * s, halfW - 4 * s, headY + 1.8 * s);
+        ctx.stroke();
+
+        // 3D elliptical strike faces on both ends of the mallet barrel
+        ctx.fillStyle = '#fde68a';
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 1.0 * s;
+        ctx.beginPath();
+        ctx.ellipse(-halfW, headY, 2.8 * s, halfH * 0.88, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fcd34d';
+        ctx.beginPath();
+        ctx.ellipse(halfW, headY, 2.8 * s, halfH * 0.88, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Twin iron reinforcement hoops near each end
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(-halfW + 2.6 * s, headY - halfH * 0.94, 2.0 * s, halfH * 1.88);
+        ctx.fillRect(halfW - 4.6 * s, headY - halfH * 0.94, 2.0 * s, halfH * 1.88);
+
+        // Wedged handle tenon peeking slightly through the top of the mallet head
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        roundRectSafe(ctx, -2.0 * s, headY - halfH * 1.15 - 1.4 * s, 4.0 * s, 2.4 * s, 0.8 * s);
+        ctx.fill();
+
+        // Worker's fist wrapped around the handle grip
+        ctx.fillStyle = pal.skin;
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.5 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       ctx.restore();
     }
 
+    // Helper to walk a worker smoothly toward a normalized target (gx, gy)
+    function walkWorkerToward(wk, gx, gy, speed, dt) {
+      const dx = gx - wk.x;
+      const dy = gy - wk.y;
+      const dist = Math.hypot(dx, dy);
+      if (Math.abs(dx) > 0.004) wk.facing = dx > 0 ? 1 : -1;
+      if (dist > 0.012) {
+        const step = Math.min(dist, speed * dt);
+        wk.x += (dx / dist) * step;
+        wk.y += (dy / dist) * step;
+        wk.walkPhase += dt * Math.max(4.5, speed * 42); // match stride to walking speed
+        wk.isMoving = true;
+        return false;
+      }
+      wk.x = gx;
+      wk.y = gy;
+      wk.isMoving = false;
+      return true;
+    }
+
+    // Pick next available task respecting phase order:
+    // 1) Deliveries first, 2) Removals next, 3) Installations once pile has bars & removals are clear
+    function claimNextTask() {
+      const hasPendingDeliver = state.tasks.some(t => t.kind === 'deliver' && t.state !== 'done');
+      const todoDeliver = state.tasks.find(t => t.kind === 'deliver' && t.state === 'todo');
+      if (todoDeliver) return todoDeliver;
+
+      const todoRemove = state.tasks.find(t => t.kind === 'remove' && t.state === 'todo');
+      if (todoRemove && !hasPendingDeliver) return todoRemove;
+
+      const hasPendingRemove = state.tasks.some(t => t.kind === 'remove' && t.state !== 'done');
+      if (!hasPendingDeliver && !hasPendingRemove && state.pileCount > 0) {
+        const todoAdd = state.tasks.find(t => t.kind === 'add' && t.state === 'todo');
+        if (todoAdd) return todoAdd;
+      }
+      return null;
+    }
+
     function updateWorkers(dt, pal) {
-      let activeCount = 0;
-      const speed = 0.28;
-      const taskDur = 1.05;
+      // Brisk movement everywhere; smashing and building swings stay slow and deliberate
+      const walkSpeed = 0.28;
+      const carrySpeed = 0.22;
+      const deliverFetchSpeed = 0.30;
+      const deliverCarrySpeed = 0.24;
+      const swingDuration = 0.85; // deliberate wind-up & heavy mallet strike
+
+      let activeLabel = 'IDLE';
 
       state.workers.forEach((wk, i) => {
         if (!wk.task) {
-          const next = state.tasks.find(t => t.state === 'todo');
+          const next = claimNextTask();
           if (next) {
-            next.state = 'walk';
+            if (next.kind === 'deliver') next.state = 'fetch_offscreen';
+            else if (next.kind === 'remove') next.state = 'walk_to_bar';
+            else if (next.kind === 'add') next.state = 'walk_to_pile';
             wk.task = next;
           }
         }
 
         if (wk.task) {
-          activeCount++;
           const t = wk.task;
-          const gx = (t.pos.x + (i === 0 ? -18 : 18) * layout.pScale) / w;
-          const gy = (t.pos.y + 42 * layout.pScale) / h;
 
-          const dx = gx - wk.x;
-          const dy = gy - wk.y;
-          const dist = Math.hypot(dx, dy);
+          // --- 1) DELIVER NEW LINES TO THE PILE NEAR THE CLOCK ---
+          if (t.kind === 'deliver') {
+            activeLabel = 'DELIVERING LINES';
+            const edgeX = t.side === 'left' ? -0.06 : 1.06;
+            const floorY = Math.min(0.88, layout.pileY / h);
+            const pileDropX = (layout.pileX + (i === 0 ? -46 : 46) * layout.pScale) / w;
 
-          if (t.state === 'walk') {
-            wk.swinging = false;
-            if (Math.abs(dx) > 0.005) wk.facing = dx > 0 ? 1 : -1;
-            if (dist > 0.015) {
-              const step = Math.min(dist, speed * dt);
-              wk.x += (dx / dist) * step;
-              wk.y += (dy / dist) * step;
-              wk.walkPhase += dt * 8.5;
-              wk.isMoving = true;
-            } else {
-              wk.isMoving = false;
-              wk.facing = t.pos.x >= wk.x * w ? 1 : -1;
-              t.state = 'hammer';
-              t.timer = 0;
-              t.lastHit = 0;
-            }
-          } else if (t.state === 'hammer') {
-            wk.isMoving = false;
-            wk.swinging = true;
-            wk.swingPhase += dt * 18;
-            t.timer += dt;
-
-            // Spawn rubble / dust on each hammer strike
-            if (t.timer - t.lastHit > 0.28) {
-              t.lastHit = t.timer;
-              spawnRubble(t.pos.x, t.pos.y, pal, t.kind === 'remove');
-            }
-
-            if (t.timer >= taskDur) {
-              if (t.kind === 'remove' && state.pendingRemoveKeys) state.pendingRemoveKeys.delete(t.key);
-              if (t.kind === 'add' && state.pendingAddKeys) state.pendingAddKeys.delete(t.key);
-              t.state = 'done';
+            if (t.state === 'fetch_offscreen') {
               wk.swinging = false;
-              wk.task = null;
+              wk.carryingBar = false;
+              if (walkWorkerToward(wk, edgeX, floorY, deliverFetchSpeed, dt)) {
+                wk.carryingBar = true;
+                t.state = 'carry_to_pile';
+              }
+            } else if (t.state === 'carry_to_pile') {
+              wk.swinging = false;
+              wk.carryingBar = true;
+              if (walkWorkerToward(wk, pileDropX, floorY, deliverCarrySpeed, dt)) {
+                wk.facing = layout.pileX >= wk.x * w ? 1 : -1;
+                t.timer = 0;
+                t.state = 'drop_on_pile';
+              }
+            } else if (t.state === 'drop_on_pile') {
+              wk.isMoving = false;
+              t.timer += dt;
+              if (t.timer >= 0.20) {
+                wk.carryingBar = false;
+                state.pileCount += 1;
+                t.state = 'done';
+                wk.task = null;
+              }
             }
+            return;
+          }
+
+          // --- 2) HIT OLD LINE WITH MALLET 3 TIMES -> EXPLODE! ---
+          if (t.kind === 'remove') {
+            activeLabel = 'SMASHING LINES';
+            const segPos = getSegmentRect(t.d, t.s);
+            const gx = (segPos.x + (i === 0 ? -24 : 24) * layout.pScale) / w;
+            const gy = (segPos.y + 40 * layout.pScale) / h;
+
+            if (t.state === 'walk_to_bar') {
+              wk.swinging = false;
+              wk.carryingBar = false;
+              if (walkWorkerToward(wk, gx, gy, walkSpeed, dt)) {
+                wk.facing = segPos.x >= wk.x * w ? 1 : -1;
+                t.state = 'mallet_hits';
+                t.swingCycle = 0;
+                t.hitFired = false;
+              }
+            } else if (t.state === 'mallet_hits') {
+              wk.isMoving = false;
+              wk.swinging = true;
+              wk.facing = segPos.x >= wk.x * w ? 1 : -1;
+
+              t.swingCycle += dt / swingDuration;
+              const u = Math.min(1, t.swingCycle);
+
+              // Deliberate wind-up (0..0.55), fast strike down (0.55..0.72), follow-through (0.72..1)
+              if (u < 0.55) {
+                const k = u / 0.55;
+                wk.swingAngle = 0.25 - k * 1.65; // raise mallet overhead
+              } else if (u < 0.72) {
+                const k = (u - 0.55) / 0.17;
+                wk.swingAngle = -1.40 + k * 2.05; // slam down onto the line
+              } else {
+                const k = (u - 0.72) / 0.28;
+                wk.swingAngle = 0.65 - k * 0.40; // settle back
+              }
+
+              // Register mallet impact at peak downward strike
+              if (u >= 0.70 && !t.hitFired) {
+                t.hitFired = true;
+                t.hits += 1;
+
+                if (t.hits < t.hitsNeeded) {
+                  state.segmentDamage[t.key] = { hits: t.hits, shakeTimer: 0.28 };
+                  spawnRubble(segPos.x, segPos.y, pal, 'hit', segPos.angle);
+                } else {
+                  // Final strike: EXPLODE the entire line!
+                  delete state.segmentDamage[t.key];
+                  state.pendingRemoveKeys.delete(t.key);
+                  spawnRubble(segPos.x, segPos.y, pal, 'explode', segPos.angle);
+                  t.state = 'done';
+                  wk.swinging = false;
+                  wk.task = null;
+                  return;
+                }
+              }
+
+              if (t.swingCycle >= 1) {
+                t.swingCycle = 0;
+                t.hitFired = false;
+              }
+            }
+            return;
+          }
+
+          // --- 3) PICK UP NEW LINE FROM PILE & INSTALL ON CLOCK ---
+          if (t.kind === 'add') {
+            if (activeLabel === 'IDLE') activeLabel = 'INSTALLING LINES';
+            const segPos = getSegmentRect(t.d, t.s);
+            const pilePickX = (layout.pileX + (i === 0 ? -42 : 42) * layout.pScale) / w;
+            const pilePickY = Math.min(0.88, layout.pileY / h);
+            const slotX = (segPos.x + (i === 0 ? -24 : 24) * layout.pScale) / w;
+            const slotY = (segPos.y + 40 * layout.pScale) / h;
+
+            if (t.state === 'walk_to_pile') {
+              wk.swinging = false;
+              wk.carryingBar = false;
+              if (walkWorkerToward(wk, pilePickX, pilePickY, walkSpeed, dt)) {
+                if (state.pileCount > 0) state.pileCount -= 1;
+                wk.carryingBar = true;
+                t.state = 'carry_to_slot';
+              }
+            } else if (t.state === 'carry_to_slot') {
+              wk.swinging = false;
+              wk.carryingBar = true;
+              if (walkWorkerToward(wk, slotX, slotY, carrySpeed, dt)) {
+                wk.carryingBar = false;
+                wk.facing = segPos.x >= wk.x * w ? 1 : -1;
+                // Place the full bar onto the clock, then tap it in with the mallet
+                state.pendingAddKeys.delete(t.key);
+                t.state = 'tap_in';
+                t.swingCycle = 0;
+                t.hitFired = false;
+                t.hits = 0;
+              }
+            } else if (t.state === 'tap_in') {
+              wk.isMoving = false;
+              wk.swinging = true;
+              wk.facing = segPos.x >= wk.x * w ? 1 : -1;
+
+              t.swingCycle += dt / (swingDuration * 0.85);
+              const u = Math.min(1, t.swingCycle);
+
+              if (u < 0.50) {
+                wk.swingAngle = 0.25 - (u / 0.50) * 1.15;
+              } else if (u < 0.72) {
+                wk.swingAngle = -0.90 + ((u - 0.50) / 0.22) * 1.45;
+              } else {
+                wk.swingAngle = 0.55 - ((u - 0.72) / 0.28) * 0.30;
+              }
+
+              if (u >= 0.70 && !t.hitFired) {
+                t.hitFired = true;
+                t.hits += 1;
+                spawnRubble(segPos.x, segPos.y, pal, 'tap', segPos.angle);
+                if (t.hits >= t.hitsNeeded) {
+                  t.state = 'done';
+                  wk.swinging = false;
+                  wk.task = null;
+                  return;
+                }
+              }
+
+              if (t.swingCycle >= 1) {
+                t.swingCycle = 0;
+                t.hitFired = false;
+              }
+            }
+            return;
           }
         } else {
+          // Return briskly to resting positions flanking the supply area
           wk.swinging = false;
-          const restX = i === 0 ? 0.38 : 0.62;
-          const restY = Math.min(0.88, (layout.rackY + 55 * layout.pScale) / h);
-          const dx = restX - wk.x;
-          const dy = restY - wk.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 0.01) {
-            const step = Math.min(dist, speed * 0.7 * dt);
-            wk.x += (dx / dist) * step;
-            wk.y += (dy / dist) * step;
-            wk.facing = dx > 0 ? 1 : -1;
-            wk.walkPhase += dt * 6;
-            wk.isMoving = true;
-          } else {
-            wk.isMoving = false;
+          wk.carryingBar = false;
+          const restX = i === 0 ? 0.32 : 0.68;
+          const restY = Math.min(0.88, layout.pileY / h);
+          if (walkWorkerToward(wk, restX, restY, walkSpeed * 0.9, dt)) {
             wk.facing = i === 0 ? 1 : -1;
           }
         }
       });
 
+      // Decay segment shake timers
+      for (const key of Object.keys(state.segmentDamage)) {
+        if (state.segmentDamage[key].shakeTimer > 0) {
+          state.segmentDamage[key].shakeTimer = Math.max(0, state.segmentDamage[key].shakeTimer - dt);
+        }
+      }
+
       // Update rubble & dust particles
       for (let i = state.particles.length - 1; i >= 0; i--) {
         const pt = state.particles[i];
-        pt.vy += 240 * dt;
+        pt.vy += 260 * dt;
         pt.x += pt.vx * dt;
         pt.y += pt.vy * dt;
         pt.rot += pt.vRot * dt;
@@ -638,7 +1087,15 @@
         if (pt.life <= 0) state.particles.splice(i, 1);
       }
 
-      phaseBadgeEl.textContent = activeCount > 0 ? 'HAMMERING' : 'IDLE';
+      // Update explosion shockwave rings
+      for (let i = state.shockwaves.length - 1; i >= 0; i--) {
+        const sw = state.shockwaves[i];
+        sw.life -= dt * 2.8;
+        sw.radius = sw.maxRadius * (1 - Math.max(0, sw.life));
+        if (sw.life <= 0) state.shockwaves.splice(i, 1);
+      }
+
+      phaseBadgeEl.textContent = activeLabel;
     }
 
     function drawBackground(pal, d) {
@@ -648,13 +1105,13 @@
         return;
       }
 
-      const floorY = Math.min(h * 0.88, layout.boardY + layout.boardH + Math.max(55, layout.segLen * 1.1));
+      const bgc = BG_COLORS[state.bgColor] || BG_COLORS.midnight;
+      const floorY = Math.min(h * 0.86, layout.boardY + layout.boardH + Math.max(46, layout.segLen * 0.95));
 
       if (state.bgStyle === 'blueprint') {
-        ctx.fillStyle = '#0c2340';
+        ctx.fillStyle = state.bgColor === 'midnight' ? '#0c2340' : bgc.wallDark;
         ctx.fillRect(0, 0, w, h);
 
-        // Minor & major architectural grid lines
         const minor = 24;
         const major = 96;
         ctx.strokeStyle = 'rgba(147,197,253,0.12)';
@@ -670,7 +1127,6 @@
         for (let y = 0; y < h; y += major) { ctx.moveTo(0, y); ctx.lineTo(w, y); }
         ctx.stroke();
 
-        // Subtle spotlight center glow
         const g = ctx.createRadialGradient(w / 2, h / 2, 40, w / 2, h / 2, Math.max(w, h) * 0.65);
         g.addColorStop(0, 'rgba(59,130,246,0.18)');
         g.addColorStop(1, 'rgba(2,6,23,0.35)');
@@ -680,10 +1136,10 @@
       }
 
       if (state.bgStyle === 'brick') {
-        ctx.fillStyle = '#111827';
+        ctx.fillStyle = bgc.wallDark;
         ctx.fillRect(0, 0, w, h);
         const bw = 54, bh = 22, gap = 3;
-        ctx.fillStyle = 'rgba(30,41,59,0.65)';
+        ctx.fillStyle = bgc.brick;
         for (let row = 0; row * (bh + gap) < h; row++) {
           const y = row * (bh + gap);
           const off = (row % 2) * -(bw / 2);
@@ -715,8 +1171,8 @@
 
       if (state.bgStyle === 'studio') {
         const g = ctx.createRadialGradient(w / 2, h * 0.44, 40, w / 2, h * 0.5, Math.max(w, h) * 0.72);
-        g.addColorStop(0, '#334155');
-        g.addColorStop(1, '#090d14');
+        g.addColorStop(0, bgc.studioCenter);
+        g.addColorStop(1, bgc.studioEdge);
         ctx.fillStyle = g;
         ctx.fillRect(0, 0, w, h);
         return;
@@ -724,22 +1180,20 @@
 
       // Default: Concrete Workshop
       const wallGrad = ctx.createRadialGradient(w / 2, h * 0.38, 40, w / 2, h * 0.45, Math.max(w, h) * 0.72);
-      wallGrad.addColorStop(0, '#1e293b');
-      wallGrad.addColorStop(1, '#0b1120');
+      wallGrad.addColorStop(0, bgc.wallLight);
+      wallGrad.addColorStop(1, bgc.wallDark);
       ctx.fillStyle = wallGrad;
       ctx.fillRect(0, 0, w, h);
 
-      // Floor plane
-      ctx.fillStyle = '#0f172a';
+      ctx.fillStyle = bgc.floor;
       ctx.fillRect(0, floorY, w, h - floorY);
 
-      // Subtle painted safety stripe along the floor edge
-      ctx.fillStyle = 'rgba(245,158,11,0.28)';
+      ctx.fillStyle = bgc.stripe;
       ctx.fillRect(0, floorY, w, 4);
     }
 
     function render(now) {
-      const dt = Math.min(0.05, (now - state.lastTimeMs) / 1000);
+      const dt = Math.max(0.001, Math.min(0.05, (now - state.lastTimeMs) / 1000));
       state.lastTimeMs = now;
       const pal = getPalette();
 
@@ -766,25 +1220,27 @@
       ctx.stroke();
       ctx.restore();
 
-      // Ghost 8-bar slots + brick bars
+      // Digit brick bars (stay intact while cracking until they explode on the final hit)
       for (let i = 0; i < 4; i++) {
         const bits = DIGIT_MAP[state.displayedDigits[i] || ' '];
         for (let s = 0; s < 7; s++) {
           const rect = getSegmentRect(i, s);
           drawBar(rect.x, rect.y, rect.angle, pal, true, 1);
-          const key = `${i}-${s}`;
-          const activeTask = state.tasks.find(t => t.key === key && t.state === 'hammer');
 
-          if (activeTask) {
-            const p = Math.min(1, activeTask.timer / 1.05);
-            const barProg = activeTask.kind === 'add' ? p : (1 - p);
-            drawBar(rect.x, rect.y, rect.angle, pal, false, barProg);
-          } else {
-            const isBeingRemoved = state.pendingRemoveKeys && state.pendingRemoveKeys.has(key);
-            const isWaitingToAdd = state.pendingAddKeys && state.pendingAddKeys.has(key);
-            if ((bits[s] && !isWaitingToAdd) || isBeingRemoved) {
-              drawBar(rect.x, rect.y, rect.angle, pal, false, 1);
+          const key = `${i}-${s}`;
+          const isBeingRemoved = state.pendingRemoveKeys.has(key);
+          const isWaitingToAdd = state.pendingAddKeys.has(key);
+
+          if ((bits[s] && !isWaitingToAdd) || isBeingRemoved) {
+            const dmg = state.segmentDamage[key];
+            const cracks = dmg ? dmg.hits : 0;
+            let shakeX = 0, shakeY = 0;
+            if (dmg && dmg.shakeTimer > 0) {
+              const mag = dmg.shakeTimer * 16;
+              shakeX = (Math.random() - 0.5) * mag;
+              shakeY = (Math.random() - 0.5) * mag;
             }
+            drawBar(rect.x, rect.y, rect.angle, pal, false, 1, cracks, shakeX, shakeY);
           }
         }
       }
@@ -798,6 +1254,21 @@
       ctx.arc(layout.colonX, layout.boardY + layout.boardH * 0.64, cR, 0, Math.PI * 2);
       ctx.fill();
 
+      // Supply pile of new brick lines near the clock
+      drawSupplyPile(pal);
+
+      // Explosion shockwave rings
+      for (const sw of state.shockwaves) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, sw.life * 0.7);
+        ctx.strokeStyle = pal.shockwave;
+        ctx.lineWidth = Math.max(1.5, 4 * sw.life);
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Flying brick rubble & dust particles
       for (const pt of state.particles) {
         ctx.save();
@@ -805,7 +1276,7 @@
         ctx.translate(pt.x, pt.y);
         ctx.rotate(pt.rot);
         ctx.fillStyle = pt.color;
-        ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size * 0.7);
+        ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size * 0.72);
         ctx.restore();
       }
 
@@ -834,6 +1305,28 @@
     });
     boardSelect.addEventListener('change', (e) => {
       state.boardStyle = e.target.value;
+    });
+    numColorButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.numberColor = btn.dataset.numColor;
+        numColorButtons.forEach((b) => b.classList.remove('ring-2', 'ring-offset-2', 'ring-slate-900'));
+        btn.classList.add('ring-2', 'ring-offset-2', 'ring-slate-900');
+      });
+    });
+    bgColorButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.bgColor = btn.dataset.bgColor;
+        if (state.theme === 'oled') {
+          state.theme = 'light';
+          themeBtn.textContent = 'Theme: Light';
+        }
+        if (state.bgStyle === 'sky') {
+          state.bgStyle = 'workshop';
+          bgSelect.value = 'workshop';
+        }
+        bgColorButtons.forEach((b) => b.classList.remove('ring-2', 'ring-offset-2', 'ring-slate-900'));
+        btn.classList.add('ring-2', 'ring-offset-2', 'ring-slate-900');
+      });
     });
     nextMinBtn.addEventListener('click', () => {
       const oldStr = state.displayedDigits;
