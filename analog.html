@@ -84,10 +84,24 @@
     let w = 0, h = 0, dpr = 1;
     let cx = 0, cy = 0, clockRadius = 180;
 
+    function roundRectSafe(c, x, y, width, height, r) {
+      if (typeof c.roundRect === 'function') {
+        c.roundRect(x, y, width, height, r);
+        return;
+      }
+      const rad = Math.min(r, Math.abs(width) / 2, Math.abs(height) / 2);
+      c.moveTo(x + rad, y);
+      c.arcTo(x + width, y, x + width, y + height, rad);
+      c.arcTo(x + width, y + height, x, y + height, rad);
+      c.arcTo(x, y + height, x, y, rad);
+      c.arcTo(x, y, x + width, y, rad);
+      c.closePath();
+    }
+
     function resize() {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      w = window.innerWidth;
-      h = window.innerHeight;
+      w = window.innerWidth || document.documentElement.clientWidth || 800;
+      h = window.innerHeight || document.documentElement.clientHeight || 600;
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -102,26 +116,75 @@
     window.addEventListener('resize', resize);
     resize();
 
-    // Application state
+    // Angle helpers for clock hands
+    function getMinuteAngle(min) {
+      return (min / 60) * Math.PI * 2 - Math.PI / 2;
+    }
+    function getHourAngle(hr, min) {
+      return (((hr % 12) + min / 60) / 12) * Math.PI * 2 - Math.PI / 2;
+    }
+
+    const initDate = new Date();
+    const initHrAngle = getHourAngle(initDate.getHours(), initDate.getMinutes());
+    const initMinAngle = getMinuteAngle(initDate.getMinutes());
+
+    // Shift-change crew roster with distinct outfits & name tags
+    const CREW_ROSTER = [
+      { name: 'Mike',  shirt: '#f1f5f9', overalls: '#2563eb', cap: '#1e293b', oledShirt: '#cbd5e1', oledOveralls: '#1e3a5f', oledCap: '#0f172a', skin: '#f0c4a0', skinShadow: '#d4a07a' },
+      { name: 'Sam',   shirt: '#fef3c7', overalls: '#0f766e', cap: '#134e4a', oledShirt: '#fde68a', oledOveralls: '#115e59', oledCap: '#042f2e', skin: '#e8b48c', skinShadow: '#c79067' },
+      { name: 'Kyle',  shirt: '#e0f2fe', overalls: '#b45309', cap: '#78350f', oledShirt: '#bae6fd', oledOveralls: '#92400e', oledCap: '#451a03', skin: '#f3cfb0', skinShadow: '#d6ab86' },
+      { name: 'Randy', shirt: '#dcfce7', overalls: '#4338ca', cap: '#312e81', oledShirt: '#bbf7d0', oledOveralls: '#3730a3', oledCap: '#1e1b4b', skin: '#d99e75', skinShadow: '#b87c54' },
+      { name: 'Dave',  shirt: '#fce7f3', overalls: '#334155', cap: '#0f172a', oledShirt: '#fbcfe8', oledOveralls: '#475569', oledCap: '#1e293b', skin: '#f1c7a5', skinShadow: '#d1a07c' },
+      { name: 'Butch', shirt: '#ffedd5', overalls: '#991b1b', cap: '#7f1d1d', oledShirt: '#fed7aa', oledOveralls: '#7f1d1d', oledCap: '#450a0a', skin: '#e3ac83', skinShadow: '#c28960' },
+      { name: 'Mike',  shirt: '#ede9fe', overalls: '#15803d', cap: '#14532d', oledShirt: '#ddd6fe', oledOveralls: '#166534', oledCap: '#052e16', skin: '#f0c4a0', skinShadow: '#d4a07a' }
+    ];
+
+    // Application state for a single worker who pulls tools from behind his back
     const state = {
       theme: 'light',
       timeOffsetMs: 0,
-      simMode: null, // 'minute' | 'hour' | null
-      simStartMs: 0,
+      lastCheckedMinute: initDate.getMinutes(),
       lastTimeMs: performance.now(),
       lastFadeMs: performance.now(),
       lastSmudgeTime: 0,
+      crewIndex: 0,
+      pendingShiftChange: false,
+      door: { active: false, x: 0.32, y: 0.36, openAmt: 0 },
       bucketPos: { x: 0.35, y: 0.45 },
-      bucketCarried: false,
-      painterA: {
-        x: 0.25, y: 0.42, targetX: 0.25, targetY: 0.42,
-        facing: -1, handX: 0, handY: 0, tool: 'brush', walkPhase: 0, isMoving: false,
-        carryingBucket: false
+      hands: {
+        hr: {
+          angle: initHrAngle,
+          oldAngle: initHrAngle,
+          showOld: false,
+          oldEnd: 0,
+          newEnd: 1
+        },
+        min: {
+          angle: initMinAngle,
+          oldAngle: initMinAngle,
+          showOld: false,
+          oldEnd: 0,
+          newEnd: 1
+        }
       },
-      painterB: {
-        x: -0.25, y: 0.42, targetX: -0.25, targetY: 0.42,
-        facing: 1, handX: 0, handY: 0, tool: 'rag', walkPhase: 0, isMoving: false,
-        carryingBucket: false
+      worker: {
+        x: 0.32, y: 0.36, targetX: 0.32, targetY: 0.36,
+        idleX: 0.32, idleY: 0.36,
+        facing: -1, handX: 0, handY: 0,
+        tool: 'none',        // 'none' | 'rag' | 'brush'
+        pendingTool: 'none', // tool being pulled from behind his back
+        armBehindBack: false,
+        toolTimer: 0,
+        dipTimer: 0,
+        shiftTimer: 0,
+        hidden: false,
+        clipDoor: false,
+        walkPhase: 0, isMoving: false,
+        carryingBucket: false,
+        fsm: 'IDLE',
+        tasks: [],
+        activeTask: null,
+        bucketGoal: { x: 0.35, y: 0.45 }
       }
     };
 
@@ -137,14 +200,6 @@
           hand: '#f1f5f9',
           pivotOuter: '#cbd5e1',
           pivotInner: '#0f172a',
-          shirtA: '#cbd5e1',
-          shirtB: '#94a3b8',
-          overallsA: '#1e3a5f',
-          overallsB: '#334155',
-          capA: '#0f172a',
-          capB: '#1e293b',
-          skin: '#e5b899',
-          skinShadow: '#c99372',
           boot: '#111827',
           bucket: '#64748b',
           bucketDark: '#334155',
@@ -161,14 +216,6 @@
         hand: '#0f172a',
         pivotOuter: '#334155',
         pivotInner: '#0f172a',
-        shirtA: '#f1f5f9',
-        shirtB: '#cbd5e1',
-        overallsA: '#2563eb',
-        overallsB: '#283548',
-        capA: '#1e293b',
-        capB: '#0f172a',
-        skin: '#f0c4a0',
-        skinShadow: '#d4a07a',
         boot: '#1f2937',
         bucket: '#64748b',
         bucketDark: '#334155',
@@ -176,14 +223,20 @@
       };
     }
 
-    // Clamp angle difference helper
     function normAngle(a) {
       while (a > Math.PI) a -= Math.PI * 2;
       while (a < -Math.PI) a += Math.PI * 2;
       return a;
     }
 
-    // Smoothly find the widest open sector between hour & minute hands
+    function clampToDial(x, y, maxR = 0.68) {
+      const r = Math.hypot(x, y);
+      if (r > maxR && r > 0.0001) {
+        return { x: (x / r) * maxR, y: (y / r) * maxR };
+      }
+      return { x, y };
+    }
+
     function getLargestEmptyGapAngle(a1, a2) {
       const x1 = normAngle(a1);
       const x2 = normAngle(a2);
@@ -195,9 +248,16 @@
       return x2 + (Math.PI * 2 - d) * 0.5;
     }
 
-    // Fixed-bone-length 2-segment IK solver:
-    // - Upper arm strictly clamped from straight down (PI/2) up 120° away from torso
-    // - Elbow strictly capped at 180° max extension (zero stretching)
+    function pickIdleSpot(hrAng, minAng) {
+      const gapAng = getLargestEmptyGapAngle(hrAng, minAng);
+      return clampToDial(Math.cos(gapAng) * 0.44, Math.sin(gapAng) * 0.44, 0.52);
+    }
+
+    function easeInOut(t) {
+      return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    }
+
+    // Fixed-bone-length 2-segment IK solver
     function solveIK(sx, sy, tx, ty, l1, l2, bendDir) {
       const dx = tx - sx;
       const dy = ty - sy;
@@ -211,15 +271,12 @@
       const cosA = Math.max(-1, Math.min(1, (l1 * l1 + clampedDist * clampedDist - l2 * l2) / (2 * l1 * clampedDist)));
       let upperAng = baseAng - bendDir * Math.acos(cosA);
 
-      // Clamp upper arm relative to straight down (PI/2)
       const downAng = Math.PI / 2;
       let rel = normAngle(upperAng - downAng);
       const maxUp = (120 * Math.PI) / 180;
       if (bendDir > 0) {
-        // Facing right: arm swings from 0 (down) to -120° (up-right)
         rel = Math.max(-maxUp, Math.min(0.18, rel));
       } else {
-        // Facing left: arm swings from 0 (down) to +120° (up-left)
         rel = Math.min(maxUp, Math.max(-0.18, rel));
       }
       upperAng = downAng + rel;
@@ -227,7 +284,6 @@
       const ex = sx + Math.cos(upperAng) * l1;
       const ey = sy + Math.sin(upperAng) * l1;
 
-      // Forearm strictly fixed length l2 pointing toward target
       const foreAng = Math.atan2(ty - ey, tx - ex);
       const hx = ex + Math.cos(foreAng) * l2;
       const hy = ey + Math.sin(foreAng) * l2;
@@ -235,16 +291,16 @@
       return { ex, ey, hx, hy, upperAng, foreAng };
     }
 
-    // Keep painter body in the comfortable 80%–99% arm reach zone
-    function keepBodyInComfortReach(painter, goalX, goalY, toolOffsetPx, pScale, dt) {
-      const fullReach = (16.5 + 15.5) * pScale; // Proportional human arm reach
+    // Keep worker body in the comfortable 80%-98% arm reach zone
+    function keepBodyInComfortReach(p, goalX, goalY, toolOffsetPx, pScale, dt) {
+      const fullReach = (16.5 + 15.5) * pScale;
       const minComfort = fullReach * 0.80;
       const maxComfort = fullReach * 0.98;
-      const shoulderOffsetX = 12 * pScale * painter.facing;
+      const shoulderOffsetX = 12 * pScale * p.facing;
       const shoulderOffsetY = -30 * pScale;
 
-      const sx = cx + painter.x * clockRadius + shoulderOffsetX;
-      const sy = cy + painter.y * clockRadius + shoulderOffsetY;
+      const sx = cx + p.x * clockRadius + shoulderOffsetX;
+      const sy = cy + p.y * clockRadius + shoulderOffsetY;
       const dx = goalX - sx;
       const dy = goalY - sy;
       const dist = Math.hypot(dx, dy);
@@ -255,8 +311,13 @@
         const shift = desiredToolDist - idealDist;
         const ux = dist > 0.001 ? dx / dist : 0;
         const uy = dist > 0.001 ? dy / dist : 1;
-        painter.targetX += ((ux * shift) / clockRadius) * Math.min(1, dt * 8);
-        painter.targetY += ((uy * shift) / clockRadius) * Math.min(1, dt * 8);
+        const next = clampToDial(
+          p.targetX + ((ux * shift) / clockRadius) * Math.min(1, dt * 8),
+          p.targetY + ((uy * shift) / clockRadius) * Math.min(1, dt * 8),
+          0.72
+        );
+        p.targetX = next.x;
+        p.targetY = next.y;
       }
     }
 
@@ -279,19 +340,77 @@
       residueCtx.restore();
     }
 
+    // Queue erase and paint tasks for a minute or hour change
+    function startTransition(newDate, isHourChange) {
+      const newMin = newDate.getMinutes();
+      const newHr = newDate.getHours();
+      const newMinAng = getMinuteAngle(newMin);
+      const newHrAng = getHourAngle(newHr, newMin);
+
+      const oldMinAng = state.hands.min.angle;
+      const oldHrAng = state.hands.hr.angle;
+
+      // Snapshot old minute hand for erasing
+      state.hands.min.oldAngle = oldMinAng;
+      state.hands.min.angle = newMinAng;
+      state.hands.min.showOld = true;
+      state.hands.min.oldEnd = 1;
+      state.hands.min.newEnd = 0;
+
+      if (isHourChange) {
+        state.hands.hr.oldAngle = oldHrAng;
+        state.hands.hr.angle = newHrAng;
+        state.hands.hr.showOld = true;
+        state.hands.hr.oldEnd = 1;
+        state.hands.hr.newEnd = 0;
+      } else {
+        state.hands.hr.angle = newHrAng;
+        state.hands.hr.showOld = false;
+        state.hands.hr.oldEnd = 0;
+        state.hands.hr.newEnd = 1;
+      }
+
+      const wkr = state.worker;
+      wkr.tasks = [];
+      if (isHourChange) {
+        wkr.tasks.push({ kind: 'erase', hand: 'hr', angle: oldHrAng, progress: 0, duration: 3.6 });
+      }
+      wkr.tasks.push({ kind: 'erase', hand: 'min', angle: oldMinAng, progress: 0, duration: 3.8 });
+      if (isHourChange) {
+        wkr.tasks.push({ kind: 'paint', hand: 'hr', angle: newHrAng, progress: 0, duration: 3.8, needsDip: true });
+      }
+      wkr.tasks.push({ kind: 'paint', hand: 'min', angle: newMinAng, progress: 0, duration: 4.2, needsDip: true });
+
+      // Trigger a shift change after all animations finish on an hour change
+      state.pendingShiftChange = Boolean(isHourChange);
+      state.door.active = false;
+      state.door.openAmt = 0;
+
+      wkr.activeTask = null;
+      wkr.carryingBucket = false;
+      wkr.armBehindBack = false;
+      wkr.hidden = false;
+      wkr.clipDoor = false;
+
+      if (wkr.tool !== 'none' && wkr.tool !== 'rag') {
+        wkr.toolTimer = 0;
+        wkr.fsm = 'STOW_TOOL';
+      } else {
+        wkr.activeTask = wkr.tasks.shift();
+        wkr.fsm = 'WALK_TO_TASK';
+      }
+    }
+
     function drawDial(pal) {
-      // Background
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, w, h);
 
-      // Rim shadow
       ctx.save();
       ctx.beginPath();
       ctx.arc(cx, cy, clockRadius * 1.045, 0, Math.PI * 2);
       ctx.fillStyle = pal.rim;
       ctx.fill();
 
-      // Radial dial face
       const grad = ctx.createRadialGradient(cx, cy - clockRadius * 0.15, clockRadius * 0.08, cx, cy, clockRadius);
       grad.addColorStop(0, pal.dialInner);
       grad.addColorStop(1, pal.dialOuter);
@@ -300,7 +419,6 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Tick marks
       for (let i = 0; i < 60; i++) {
         const ang = (i / 60) * Math.PI * 2 - Math.PI / 2;
         const isMajor = i % 5 === 0;
@@ -317,9 +435,8 @@
       ctx.restore();
     }
 
-    // Straight hand-painted clock hand with subtle micro-texture & fine bristle streaks
     function drawTexturedHand(angle, length, thickness, startFrac, endFrac, pal) {
-      const startR = clockRadius * 0.088; // Start outward from enlarged pivot edge
+      const startR = clockRadius * 0.088;
       const s = startR + (length - startR) * startFrac;
       const e = startR + (length - startR) * endFrac;
       if (e <= s + 1) return;
@@ -348,7 +465,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Fine longitudinal bristle streaks
       ctx.lineCap = 'round';
       const isOled = state.theme === 'oled';
       for (let i = 0; i < 5; i++) {
@@ -364,17 +480,15 @@
       ctx.restore();
     }
 
-    function drawPaintBucket(x, y, s, pal, handleUp) {
+    function drawPaintBucket(x, y, s, pal, handleUp, dipWave = 0) {
       ctx.save();
       ctx.translate(x, y);
 
-      // Soft ground shadow
       ctx.fillStyle = 'rgba(15,23,42,0.16)';
       ctx.beginPath();
       ctx.ellipse(0, 12 * s, 14 * s, 4.5 * s, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Wire handle
       ctx.strokeStyle = '#94a3b8';
       ctx.lineWidth = 1.8 * s;
       ctx.beginPath();
@@ -385,7 +499,6 @@
       }
       ctx.stroke();
 
-      // Bucket body
       ctx.fillStyle = pal.bucket;
       ctx.beginPath();
       ctx.moveTo(-11 * s, -7 * s);
@@ -395,7 +508,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Subtle dark side shading
       ctx.fillStyle = pal.bucketDark;
       ctx.beginPath();
       ctx.moveTo(2 * s, -7 * s);
@@ -405,7 +517,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Top rim & paint surface
       ctx.fillStyle = '#cbd5e1';
       ctx.beginPath();
       ctx.ellipse(0, -7 * s, 11.2 * s, 3.6 * s, 0, 0, Math.PI * 2);
@@ -416,22 +527,112 @@
       ctx.ellipse(0, -7 * s, 9.2 * s, 2.5 * s, 0, 0, Math.PI * 2);
       ctx.fill();
 
+      // Subtle wet paint ripple while dipping the brush
+      if (dipWave > 0.01) {
+        ctx.strokeStyle = state.theme === 'oled' ? `rgba(15,23,42,${0.45 * dipWave})` : `rgba(255,255,255,${0.45 * dipWave})`;
+        ctx.lineWidth = Math.max(1, 1.1 * s);
+        ctx.beginPath();
+        ctx.ellipse(0, -7 * s, (3.5 + 4.5 * (1 - dipWave)) * s, (1.0 + 1.1 * (1 - dipWave)) * s, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
       ctx.restore();
     }
 
-    function drawRealisticPainter(p, s, tSec, pal, isEraser) {
+    function getDoorRect(s) {
+      const dw = 48 * s;
+      const dh = 84 * s;
+      const doorPx = cx + state.door.x * clockRadius;
+      const doorPy = cy + state.door.y * clockRadius;
+      const bottomY = doorPy + 25 * s;
+      return {
+        x: doorPx - dw / 2,
+        y: bottomY - dh,
+        w: dw,
+        h: dh,
+        cx: doorPx,
+        bottomY
+      };
+    }
+
+    function drawHiddenDoorBack(s) {
+      if (state.door.openAmt <= 0.01) return;
+      const r = getDoorRect(s);
+
+      ctx.save();
+      ctx.beginPath();
+      roundRectSafe(ctx, r.x, r.y, r.w, r.h, 5 * s);
+      ctx.clip();
+
+      const grad = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
+      grad.addColorStop(0, '#020617');
+      grad.addColorStop(1, '#1e293b');
+      ctx.fillStyle = grad;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+
+      ctx.fillStyle = 'rgba(148,163,184,0.22)';
+      ctx.fillRect(r.x, r.bottomY - 4 * s, r.w, 4 * s);
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = state.theme === 'oled' ? 'rgba(148,163,184,0.45)' : 'rgba(30,41,59,0.45)';
+      ctx.lineWidth = Math.max(1.5, 1.8 * s);
+      ctx.beginPath();
+      roundRectSafe(ctx, r.x, r.y, r.w, r.h, 5 * s);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawHiddenDoorPanel(s) {
+      if (state.door.openAmt <= 0.01) return;
+      const r = getDoorRect(s);
+      const open = Math.max(0, Math.min(1, state.door.openAmt));
+      const panelW = r.w * Math.max(0.08, Math.cos(open * Math.PI * 0.46));
+
+      ctx.save();
+      ctx.fillStyle = state.theme === 'oled' ? '#111827' : '#e2e8f0';
+      ctx.strokeStyle = state.theme === 'oled' ? '#334155' : '#64748b';
+      ctx.lineWidth = Math.max(1.2, 1.4 * s);
+      ctx.beginPath();
+      roundRectSafe(ctx, r.x, r.y, panelW, r.h, 4 * s);
+      ctx.fill();
+      ctx.stroke();
+
+      const knobX = r.x + panelW - Math.min(7 * s, panelW * 0.25);
+      const knobY = r.y + r.h * 0.56;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(knobX, knobY, Math.max(2, 2.6 * s), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawRealisticPainter(p, s, tSec, pal) {
+      if (p.hidden) return;
+
+      const crew = CREW_ROSTER[state.crewIndex % CREW_ROSTER.length];
+      const isOled = state.theme === 'oled';
+      const shirtColor = isOled ? crew.oledShirt : crew.shirt;
+      const overallsColor = isOled ? crew.oledOveralls : crew.overalls;
+      const capColor = isOled ? crew.oledCap : crew.cap;
+      const skinColor = crew.skin;
+      const skinShadowColor = crew.skinShadow;
+
       const px = cx + p.x * clockRadius;
       const py = cy + p.y * clockRadius;
-      const dir = p.facing; // 1 = right, -1 = left
+      const dir = p.facing;
 
       const upperArmLen = 16.5 * s;
       const foreArmLen = 15.5 * s;
 
-      const shirtColor = isEraser ? pal.shirtB : pal.shirtA;
-      const overallsColor = isEraser ? pal.overallsB : pal.overallsA;
-      const capColor = isEraser ? pal.capB : pal.capA;
+      ctx.save();
+      if (p.clipDoor) {
+        const dr = getDoorRect(s);
+        ctx.beginPath();
+        roundRectSafe(ctx, dr.x, dr.y, dr.w, dr.h, 5 * s);
+        ctx.clip();
+      }
 
-      // Ground shadow
       ctx.save();
       ctx.fillStyle = 'rgba(15,23,42,0.16)';
       ctx.beginPath();
@@ -439,19 +640,17 @@
       ctx.fill();
       ctx.restore();
 
-      // Local target in painter coordinates
       const localTargetX = p.handX - px;
       const localTargetY = p.handY - py;
 
-      // Wide shoulders (moved outward from center for natural silhouette)
       const backSX = -11.5 * s * dir;
       const backSY = -30 * s;
       const frontSX = 12 * s * dir;
       const frontSY = -30 * s;
 
-      // 1) BACK ARM (non-drawing hand — carries bucket handle low when moving it, hangs straight down at rest)
+      // 1) BACK ARM
       let backTX, backTY;
-      if (!isEraser && p.carryingBucket) {
+      if (p.carryingBucket) {
         const bx = cx + state.bucketPos.x * clockRadius - px;
         const by = cy + state.bucketPos.y * clockRadius - py - 15 * s;
         backTX = bx;
@@ -463,13 +662,100 @@
       }
       const backIK = solveIK(backSX, backSY, backTX, backTY, upperArmLen, foreArmLen, -dir);
 
+      // Compute front arm IK
+      let frontTX = localTargetX;
+      let frontTY = localTargetY;
+      const brushLen = 27.5 * s;
+      const gripFromTip = brushLen * 0.9;
+      const brushPinned = p.tool === 'brush' && (p.fsm === 'WORKING' || p.fsm === 'DIP_BRUSH');
+
+      if (brushPinned) {
+        const roughAng = Math.atan2(localTargetY - frontSY, localTargetX - frontSX);
+        frontTX = localTargetX - Math.cos(roughAng) * gripFromTip;
+        frontTY = localTargetY - Math.sin(roughAng) * gripFromTip;
+      }
+      const ik = solveIK(frontSX, frontSY, frontTX, frontTY, upperArmLen, foreArmLen, dir);
+
+      const drawFrontArmAndTool = () => {
+        ctx.strokeStyle = skinColor;
+        ctx.lineWidth = 6.5 * s;
+        ctx.beginPath();
+        ctx.moveTo(frontSX, frontSY);
+        ctx.lineTo(ik.ex, ik.ey);
+        ctx.lineTo(ik.hx, ik.hy);
+        ctx.stroke();
+
+        const fSleeveX = frontSX + Math.cos(ik.upperAng) * (8.0 * s);
+        const fSleeveY = frontSY + Math.sin(ik.upperAng) * (8.0 * s);
+        ctx.strokeStyle = shirtColor;
+        ctx.lineWidth = 9.8 * s;
+        ctx.beginPath();
+        ctx.moveTo(frontSX, frontSY);
+        ctx.lineTo(fSleeveX, fSleeveY);
+        ctx.stroke();
+
+        if (p.tool === 'rag') {
+          ctx.save();
+          ctx.translate(ik.hx, ik.hy);
+          ctx.rotate(ik.foreAng + Math.PI / 2);
+          ctx.fillStyle = '#eab308';
+          ctx.strokeStyle = '#a16207';
+          ctx.lineWidth = 1.6 * s;
+          ctx.beginPath();
+          roundRectSafe(ctx, -12 * s, -7.5 * s, 24 * s, 15 * s, 3 * s);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(161,98,7,0.35)';
+          ctx.beginPath();
+          ctx.arc(-6 * s, -2 * s, 1.8 * s, 0, Math.PI * 2);
+          ctx.arc(4 * s, 3 * s, 2.2 * s, 0, Math.PI * 2);
+          ctx.arc(6 * s, -3 * s, 1.4 * s, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        } else if (p.tool === 'brush') {
+          let tipX, tipY, brushAng;
+          if (brushPinned) {
+            tipX = localTargetX;
+            tipY = localTargetY;
+            brushAng = Math.atan2(tipY - ik.hy, tipX - ik.hx);
+          } else {
+            brushAng = ik.foreAng;
+            tipX = ik.hx + Math.cos(brushAng) * gripFromTip;
+            tipY = ik.hy + Math.sin(brushAng) * gripFromTip;
+          }
+
+          ctx.save();
+          ctx.translate(tipX, tipY);
+          ctx.rotate(brushAng);
+          ctx.fillStyle = '#92400e';
+          ctx.beginPath();
+          roundRectSafe(ctx, -brushLen, -2.2 * s, brushLen - 6 * s, 4.4 * s, 2 * s);
+          ctx.fill();
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(-9 * s, -2.8 * s, 4 * s, 5.6 * s);
+          ctx.fillStyle = pal.hand;
+          ctx.beginPath();
+          ctx.moveTo(-5 * s, -3.2 * s);
+          ctx.lineTo(0, -2.4 * s);
+          ctx.lineTo(0, 2.4 * s);
+          ctx.lineTo(-5 * s, 3.2 * s);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
+        ctx.fillStyle = skinColor;
+        ctx.beginPath();
+        ctx.arc(ik.hx, ik.hy, 3.8 * s, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
       ctx.save();
       ctx.translate(px, py);
 
-      // Draw back arm skin behind torso
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = pal.skinShadow;
+      ctx.strokeStyle = skinShadowColor;
       ctx.lineWidth = 6.2 * s;
       ctx.beginPath();
       ctx.moveTo(backSX, backSY);
@@ -477,7 +763,6 @@
       ctx.lineTo(backIK.hx, backIK.hy);
       ctx.stroke();
 
-      // Back short sleeve cuff on top of arm
       const bSleeveX = backSX + Math.cos(backIK.upperAng) * (8.0 * s);
       const bSleeveY = backSY + Math.sin(backIK.upperAng) * (8.0 * s);
       ctx.strokeStyle = shirtColor;
@@ -486,6 +771,10 @@
       ctx.moveTo(backSX, backSY);
       ctx.lineTo(bSleeveX, bSleeveY);
       ctx.stroke();
+
+      if (p.armBehindBack) {
+        drawFrontArmAndTool();
+      }
 
       // 2) LEGS & BOOTS
       const stepL = p.isMoving ? Math.sin(p.walkPhase) * 8 * s : 0;
@@ -497,7 +786,6 @@
         ctx.moveTo(hx, -4 * s);
         ctx.lineTo(fx, 19 * s);
         ctx.stroke();
-        // Work boot
         ctx.fillStyle = pal.boot;
         ctx.beginPath();
         ctx.ellipse(fx + dir * 2.5 * s, 21.5 * s, 5.2 * s, 3.2 * s, 0, 0, Math.PI * 2);
@@ -506,46 +794,43 @@
       legStroke(-5.5 * s, -5.5 * s + stepL);
       legStroke(5.5 * s, 5.5 * s + stepR);
 
-      // 3) TORSO (Shirt + Overalls + brass buttons + pocket)
+      // 3) TORSO
       ctx.fillStyle = shirtColor;
       ctx.beginPath();
-      ctx.roundRect(-11.5 * s, -34 * s, 23 * s, 28 * s, 7 * s);
+      roundRectSafe(ctx, -11.5 * s, -34 * s, 23 * s, 28 * s, 7 * s);
       ctx.fill();
 
       ctx.fillStyle = overallsColor;
       ctx.beginPath();
-      ctx.roundRect(-10.5 * s, -22 * s, 21 * s, 21 * s, 4 * s);
+      roundRectSafe(ctx, -10.5 * s, -22 * s, 21 * s, 21 * s, 4 * s);
       ctx.fill();
-      // Overall straps
       ctx.fillRect(-8 * s, -32 * s, 3.6 * s, 12 * s);
       ctx.fillRect(4.4 * s, -32 * s, 3.6 * s, 12 * s);
-      // Brass buttons
+
       ctx.fillStyle = '#fbbf24';
       ctx.beginPath();
       ctx.arc(-6.2 * s, -21 * s, 1.5 * s, 0, Math.PI * 2);
       ctx.arc(6.2 * s, -21 * s, 1.5 * s, 0, Math.PI * 2);
       ctx.fill();
-      // Stitched bib pocket
+
       ctx.strokeStyle = 'rgba(255,255,255,0.28)';
       ctx.lineWidth = 1 * s;
       ctx.strokeRect(-4.5 * s, -16 * s, 9 * s, 7 * s);
 
       // 4) HEAD & CAP
-      ctx.fillStyle = pal.skin;
+      ctx.fillStyle = skinColor;
       ctx.beginPath();
       ctx.arc(0, -43.5 * s, 9.2 * s, 0, Math.PI * 2);
       ctx.fill();
-      // Ear
-      ctx.fillStyle = pal.skinShadow;
+      ctx.fillStyle = skinShadowColor;
       ctx.beginPath();
       ctx.arc(-dir * 8.2 * s, -43 * s, 2.2 * s, 0, Math.PI * 2);
       ctx.fill();
-      // Eye
       ctx.fillStyle = '#0f172a';
       ctx.beginPath();
       ctx.arc(dir * 4.2 * s, -44 * s, 1.2 * s, 0, Math.PI * 2);
       ctx.fill();
-      // Cap dome & brim
+
       ctx.fillStyle = capColor;
       ctx.beginPath();
       ctx.arc(0, -46.5 * s, 9.4 * s, Math.PI, 0, false);
@@ -555,108 +840,507 @@
       ctx.ellipse(dir * 6.8 * s, -46.5 * s, 7.5 * s, 2.2 * s, dir * 0.1, 0, Math.PI * 2);
       ctx.fill();
 
+      // Name tag above cap
+      ctx.font = `600 ${Math.max(9, Math.round(9 * s))}px Inter, sans-serif`;
+      const tw = ctx.measureText(crew.name).width;
+      const tagW = tw + 10 * s;
+      const tagH = 13.5 * s;
+      const tagY = -66 * s;
+      ctx.fillStyle = isOled ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)';
+      ctx.strokeStyle = isOled ? 'rgba(148,163,184,0.5)' : 'rgba(30,41,59,0.22)';
+      ctx.lineWidth = Math.max(1, 0.8 * s);
+      ctx.beginPath();
+      roundRectSafe(ctx, -tagW / 2, tagY, tagW, tagH, 4 * s);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isOled ? '#f8fafc' : '#0f172a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(crew.name, 0, tagY + tagH / 2 + 0.5 * s);
+
       // 5) FRONT ARM & TOOL
-      let frontTX = localTargetX;
-      let frontTY = localTargetY;
-      const brushLen = 27.5 * s;
-      const gripFromTip = brushLen * 0.9; // Hand pinned 10% away from back end
-
-      if (!isEraser && p.tool === 'brush') {
-        const roughAng = Math.atan2(localTargetY - frontSY, localTargetX - frontSX);
-        frontTX = localTargetX - Math.cos(roughAng) * gripFromTip;
-        frontTY = localTargetY - Math.sin(roughAng) * gripFromTip;
-      }
-
-      const ik = solveIK(frontSX, frontSY, frontTX, frontTY, upperArmLen, foreArmLen, dir);
-
-      // Front arm skin
-      ctx.strokeStyle = pal.skin;
-      ctx.lineWidth = 6.5 * s;
-      ctx.beginPath();
-      ctx.moveTo(frontSX, frontSY);
-      ctx.lineTo(ik.ex, ik.ey);
-      ctx.lineTo(ik.hx, ik.hy);
-      ctx.stroke();
-
-      // Front short sleeve cuff ON TOP of arm
-      const fSleeveX = frontSX + Math.cos(ik.upperAng) * (8.0 * s);
-      const fSleeveY = frontSY + Math.sin(ik.upperAng) * (8.0 * s);
-      ctx.strokeStyle = shirtColor;
-      ctx.lineWidth = 9.8 * s;
-      ctx.beginPath();
-      ctx.moveTo(frontSX, frontSY);
-      ctx.lineTo(fSleeveX, fSleeveY);
-      ctx.stroke();
-
-      if (isEraser) {
-        // Rectangular sponge perpendicular to forearm, centered under his hand
-        ctx.save();
-        ctx.translate(ik.hx, ik.hy);
-        ctx.rotate(ik.foreAng + Math.PI / 2);
-        ctx.fillStyle = '#eab308';
-        ctx.strokeStyle = '#a16207';
-        ctx.lineWidth = 1.6 * s;
-        ctx.beginPath();
-        ctx.roundRect(-12 * s, -7.5 * s, 24 * s, 15 * s, 3 * s);
-        ctx.fill();
-        ctx.stroke();
-        // Subtle sponge pores
-        ctx.fillStyle = 'rgba(161,98,7,0.35)';
-        ctx.beginPath();
-        ctx.arc(-6 * s, -2 * s, 1.8 * s, 0, Math.PI * 2);
-        ctx.arc(4 * s, 3 * s, 2.2 * s, 0, Math.PI * 2);
-        ctx.arc(6 * s, -3 * s, 1.4 * s, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        // Hand gripping center on top of sponge
-        ctx.fillStyle = pal.skin;
-        ctx.beginPath();
-        ctx.arc(ik.hx, ik.hy, 3.8 * s, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Paintbrush oriented straight from pinned tip to actual hand joint
-        const tipX = localTargetX;
-        const tipY = localTargetY;
-        const brushAng = Math.atan2(tipY - ik.hy, tipX - ik.hx);
-
-        ctx.save();
-        ctx.translate(tipX, tipY);
-        ctx.rotate(brushAng);
-        // Handle
-        ctx.fillStyle = '#92400e';
-        ctx.beginPath();
-        ctx.roundRect(-brushLen, -2.2 * s, brushLen - 6 * s, 4.4 * s, 2 * s);
-        ctx.fill();
-        // Ferrule
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(-9 * s, -2.8 * s, 4 * s, 5.6 * s);
-        // Bristles
-        ctx.fillStyle = pal.hand;
-        ctx.beginPath();
-        ctx.moveTo(-5 * s, -3.2 * s);
-        ctx.lineTo(0, -2.4 * s);
-        ctx.lineTo(0, 2.4 * s);
-        ctx.lineTo(-5 * s, 3.2 * s);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-
-        // Hand gripping brush handle
-        ctx.fillStyle = pal.skin;
-        ctx.beginPath();
-        ctx.arc(ik.hx, ik.hy, 3.8 * s, 0, Math.PI * 2);
-        ctx.fill();
+      if (!p.armBehindBack) {
+        drawFrontArmAndTool();
       }
 
       ctx.restore();
+      ctx.restore();
+    }
+
+    // Begin the hourly shift-change door sequence
+    function startShiftChangeDoor(p) {
+      state.pendingShiftChange = false;
+      const doorSpot = pickIdleSpot(state.hands.hr.angle, state.hands.min.angle);
+      const clampedDoor = clampToDial(doorSpot.x, doorSpot.y, 0.48);
+      state.door.x = clampedDoor.x;
+      state.door.y = clampedDoor.y;
+      state.door.active = true;
+      state.door.openAmt = 0;
+      p.shiftTimer = 0;
+      p.fsm = 'SHIFT_WALK_TO_DOOR';
+    }
+
+    // Single-worker state machine
+    function updateWorker(dt, now, hrLen, minLen, pScale) {
+      const p = state.worker;
+      const px = cx + p.x * clockRadius;
+      const py = cy + p.y * clockRadius;
+      const dir = p.facing;
+
+      p.carryingBucket = false;
+      p.armBehindBack = false;
+      p.clipDoor = false;
+
+      if (p.fsm === 'PICKUP_BUCKET') {
+        const goal = clampToDial(state.bucketPos.x + 0.08, state.bucketPos.y - 0.10);
+        p.targetX = goal.x;
+        p.targetY = goal.y;
+        p.facing = state.bucketPos.x < p.x ? -1 : 1;
+        p.handX = px + 12 * pScale * p.facing;
+        p.handY = py + 12 * pScale;
+
+        if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 0.09) {
+          const workAng = p.activeTask.angle + 0.44;
+          p.bucketGoal = clampToDial(Math.cos(workAng) * 0.45, Math.sin(workAng) * 0.45, 0.56);
+          p.fsm = 'CARRY_BUCKET';
+        }
+        return;
+      }
+
+      if (p.fsm === 'CARRY_BUCKET') {
+        p.carryingBucket = true;
+        state.bucketPos.x += (p.bucketGoal.x - state.bucketPos.x) * Math.min(1, dt * 2.1);
+        state.bucketPos.y += (p.bucketGoal.y - state.bucketPos.y) * Math.min(1, dt * 2.1);
+        const goal = clampToDial(state.bucketPos.x + 0.10, state.bucketPos.y - 0.12);
+        p.targetX = goal.x;
+        p.targetY = goal.y;
+        p.facing = -1;
+        p.handX = px - 14 * pScale;
+        p.handY = py + 10 * pScale;
+
+        if (Math.hypot(p.bucketGoal.x - state.bucketPos.x, p.bucketGoal.y - state.bucketPos.y) < 0.045) {
+          p.carryingBucket = false;
+          p.fsm = 'WALK_TO_TASK';
+        }
+        return;
+      }
+
+      if (p.fsm === 'WALK_TO_TASK') {
+        const t = p.activeTask;
+        if (!t) {
+          p.fsm = 'IDLE';
+          return;
+        }
+
+        // Before painting a hand, walk beside the paint bucket and dip the brush
+        if (t.kind === 'paint' && t.needsDip) {
+          const side = state.bucketPos.x >= 0 ? -1 : 1;
+          const goal = clampToDial(state.bucketPos.x + side * 0.16, state.bucketPos.y - 0.04);
+          p.targetX = goal.x;
+          p.targetY = goal.y;
+          p.facing = state.bucketPos.x >= p.x ? 1 : -1;
+          p.handX = px + 14 * pScale * p.facing;
+          p.handY = py + 10 * pScale;
+
+          if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 0.11) {
+            if (p.tool !== 'brush') {
+              p.pendingTool = 'brush';
+              p.toolTimer = 0;
+              p.fsm = 'DRAW_TOOL';
+            } else {
+              p.dipTimer = 0;
+              p.fsm = 'DIP_BRUSH';
+            }
+          }
+          return;
+        }
+
+        const len = t.hand === 'hr' ? hrLen : minLen;
+        const r = t.kind === 'erase' ? len : clockRadius * 0.088;
+        const ptX = cx + Math.cos(t.angle) * r;
+        const ptY = cy + Math.sin(t.angle) * r;
+
+        p.facing = ptX < cx ? 1 : -1;
+        const goal = clampToDial(
+          (ptX - cx) / clockRadius - p.facing * (t.kind === 'paint' ? 0.16 : 0.14),
+          (ptY - cy) / clockRadius + 0.14
+        );
+        p.targetX = goal.x;
+        p.targetY = goal.y;
+        p.handX = px + 14 * pScale * p.facing;
+        p.handY = py + 10 * pScale;
+
+        if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 0.09) {
+          const reqTool = t.kind === 'erase' ? 'rag' : 'brush';
+          if (p.tool === reqTool) {
+            p.fsm = 'WORKING';
+          } else {
+            p.pendingTool = reqTool;
+            p.toolTimer = 0;
+            p.fsm = 'DRAW_TOOL';
+          }
+        }
+        return;
+      }
+
+      if (p.fsm === 'DRAW_TOOL') {
+        const dur = 0.65;
+        p.toolTimer += dt;
+        const u = Math.min(1, p.toolTimer / dur);
+        p.targetX = p.x;
+        p.targetY = p.y;
+
+        const sideX = px + 12 * pScale * dir;
+        const sideY = py + 8 * pScale;
+        const behindX = px - 12 * pScale * dir;
+        const behindY = py - 12 * pScale;
+        const readyX = px + 22 * pScale * dir;
+        const readyY = py - 22 * pScale;
+
+        if (u < 0.48) {
+          const k = easeInOut(u / 0.48);
+          p.handX = sideX + (behindX - sideX) * k;
+          p.handY = sideY + (behindY - sideY) * k;
+          p.armBehindBack = u > 0.24;
+        } else {
+          p.tool = p.pendingTool;
+          const k = easeInOut((u - 0.48) / 0.52);
+          p.handX = behindX + (readyX - behindX) * k;
+          p.handY = behindY + (readyY - behindY) * k;
+          p.armBehindBack = u < 0.68;
+        }
+
+        if (u >= 1) {
+          p.armBehindBack = false;
+          if (p.activeTask && p.activeTask.kind === 'paint' && p.activeTask.needsDip) {
+            p.dipTimer = 0;
+            p.fsm = 'DIP_BRUSH';
+          } else {
+            p.fsm = 'WORKING';
+          }
+        }
+        return;
+      }
+
+      if (p.fsm === 'DIP_BRUSH') {
+        const dur = 0.95;
+        p.dipTimer += dt;
+        const u = Math.min(1, p.dipTimer / dur);
+        const bx = cx + state.bucketPos.x * clockRadius;
+        const by = cy + state.bucketPos.y * clockRadius;
+
+        p.facing = bx >= px ? 1 : -1;
+        p.targetX = p.x;
+        p.targetY = p.y;
+
+        const aboveY = by - 26 * pScale;
+        const paintY = by - 6.5 * pScale;
+
+        if (u < 0.35) {
+          const k = easeInOut(u / 0.35);
+          p.handX = bx;
+          p.handY = aboveY + (paintY - aboveY) * k;
+        } else if (u < 0.70) {
+          const sub = (u - 0.35) / 0.35;
+          p.handX = bx + Math.sin(sub * Math.PI * 2) * 2.5 * pScale;
+          p.handY = paintY + Math.sin(sub * Math.PI * 2) * 2.5 * pScale;
+        } else {
+          const k = easeInOut((u - 0.70) / 0.30);
+          p.handX = bx;
+          p.handY = paintY + (aboveY - paintY) * k;
+        }
+
+        if (u >= 1) {
+          if (p.activeTask) p.activeTask.needsDip = false;
+          p.fsm = 'WALK_TO_TASK';
+        }
+        return;
+      }
+
+      if (p.fsm === 'WORKING') {
+        const t = p.activeTask;
+        if (!t) {
+          p.fsm = 'STOW_TOOL';
+          p.toolTimer = 0;
+          return;
+        }
+
+        t.progress = Math.min(1, t.progress + dt / t.duration);
+        const len = t.hand === 'hr' ? hrLen : minLen;
+        const handState = state.hands[t.hand];
+
+        let frac;
+        if (t.kind === 'erase') {
+          frac = 1 - t.progress;
+          handState.oldEnd = frac;
+          if (t.progress >= 1) handState.showOld = false;
+        } else {
+          frac = t.progress;
+          handState.newEnd = frac;
+        }
+
+        const tipR = clockRadius * 0.088 + (len - clockRadius * 0.088) * frac;
+        const tipX = cx + Math.cos(t.angle) * tipR;
+        const tipY = cy + Math.sin(t.angle) * tipR;
+
+        p.handX = tipX;
+        p.handY = tipY;
+        p.facing = tipX < cx ? 1 : -1;
+        const goal = clampToDial(
+          (tipX - cx) / clockRadius - p.facing * (t.kind === 'paint' ? 0.16 : 0.14),
+          (tipY - cy) / clockRadius + 0.14
+        );
+        p.targetX = goal.x;
+        p.targetY = goal.y;
+        keepBodyInComfortReach(p, tipX, tipY, t.kind === 'paint' ? 24.75 * pScale : 0, pScale, dt);
+
+        if (t.kind === 'erase' && now - state.lastSmudgeTime > 45) {
+          state.lastSmudgeTime = now;
+          stampEraseSmudge(tipX, tipY, t.angle, (t.hand === 'hr' ? 14 : 13) * pScale);
+        }
+
+        if (t.progress >= 1) {
+          p.activeTask = null;
+          if (p.tasks.length > 0 && p.tasks[0].kind === t.kind) {
+            // Keep the same tool out for the next hand of the same type
+            p.activeTask = p.tasks.shift();
+            p.fsm = 'WALK_TO_TASK';
+          } else {
+            // Stow current tool behind his back before switching or finishing
+            p.toolTimer = 0;
+            p.fsm = 'STOW_TOOL';
+          }
+        }
+        return;
+      }
+
+      if (p.fsm === 'STOW_TOOL') {
+        const dur = 0.65;
+        p.toolTimer += dt;
+        const u = Math.min(1, p.toolTimer / dur);
+        p.targetX = p.x;
+        p.targetY = p.y;
+
+        const readyX = px + 20 * pScale * dir;
+        const readyY = py - 18 * pScale;
+        const behindX = px - 12 * pScale * dir;
+        const behindY = py - 12 * pScale;
+        const sideX = px + 12 * pScale * dir;
+        const sideY = py + 12 * pScale;
+
+        if (u < 0.50) {
+          const k = easeInOut(u / 0.50);
+          p.handX = readyX + (behindX - readyX) * k;
+          p.handY = readyY + (behindY - readyY) * k;
+          p.armBehindBack = u > 0.25;
+        } else {
+          p.tool = 'none';
+          const k = easeInOut((u - 0.50) / 0.50);
+          p.handX = behindX + (sideX - behindX) * k;
+          p.handY = behindY + (sideY - behindY) * k;
+          p.armBehindBack = u < 0.72;
+        }
+
+        if (u >= 1) {
+          p.armBehindBack = false;
+          if (p.tasks.length > 0) {
+            p.activeTask = p.tasks.shift();
+            p.fsm = p.activeTask.kind === 'paint' ? 'PICKUP_BUCKET' : 'WALK_TO_TASK';
+          } else {
+            const spot = pickIdleSpot(state.hands.hr.angle, state.hands.min.angle);
+            p.idleX = spot.x;
+            p.idleY = spot.y;
+            p.bucketGoal = clampToDial(spot.x + 0.16, spot.y + 0.10, 0.58);
+            if (Math.hypot(p.bucketGoal.x - state.bucketPos.x, p.bucketGoal.y - state.bucketPos.y) > 0.08) {
+              p.fsm = 'RETURN_BUCKET';
+            } else if (state.pendingShiftChange) {
+              startShiftChangeDoor(p);
+            } else {
+              p.fsm = 'IDLE';
+            }
+          }
+        }
+        return;
+      }
+
+      if (p.fsm === 'RETURN_BUCKET') {
+        const distToBucket = Math.hypot(state.bucketPos.x - p.x, state.bucketPos.y - p.y);
+        if (distToBucket > 0.16 && Math.hypot(p.bucketGoal.x - state.bucketPos.x, p.bucketGoal.y - state.bucketPos.y) > 0.05) {
+          const goal = clampToDial(state.bucketPos.x + 0.08, state.bucketPos.y - 0.10);
+          p.targetX = goal.x;
+          p.targetY = goal.y;
+          p.facing = state.bucketPos.x < p.x ? -1 : 1;
+          p.handX = px + 12 * pScale * p.facing;
+          p.handY = py + 12 * pScale;
+        } else {
+          p.carryingBucket = true;
+          state.bucketPos.x += (p.bucketGoal.x - state.bucketPos.x) * Math.min(1, dt * 1.9);
+          state.bucketPos.y += (p.bucketGoal.y - state.bucketPos.y) * Math.min(1, dt * 1.9);
+          const goal = clampToDial(state.bucketPos.x + 0.10, state.bucketPos.y - 0.12);
+          p.targetX = goal.x;
+          p.targetY = goal.y;
+          p.facing = -1;
+          p.handX = px - 14 * pScale;
+          p.handY = py + 10 * pScale;
+
+          if (Math.hypot(p.bucketGoal.x - state.bucketPos.x, p.bucketGoal.y - state.bucketPos.y) < 0.045) {
+            p.carryingBucket = false;
+            if (state.pendingShiftChange) {
+              startShiftChangeDoor(p);
+            } else {
+              p.fsm = 'IDLE';
+            }
+          }
+        }
+        return;
+      }
+
+      // --- HOURLY SHIFT CHANGE THROUGH HIDDEN DOOR ---
+      if (p.fsm === 'SHIFT_WALK_TO_DOOR') {
+        const goal = clampToDial(state.door.x + 0.14, state.door.y + 0.04, 0.66);
+        p.targetX = goal.x;
+        p.targetY = goal.y;
+        p.facing = state.door.x < p.x ? -1 : 1;
+        p.handX = px + 12 * pScale * p.facing;
+        p.handY = py + 12 * pScale;
+
+        if (Math.hypot(p.targetX - p.x, p.targetY - p.y) < 0.07) {
+          p.shiftTimer = 0;
+          p.fsm = 'SHIFT_OPEN_DOOR';
+        }
+        return;
+      }
+
+      if (p.fsm === 'SHIFT_OPEN_DOOR') {
+        p.shiftTimer += dt;
+        const u = Math.min(1, p.shiftTimer / 0.55);
+        state.door.openAmt = easeInOut(u);
+        p.targetX = p.x;
+        p.targetY = p.y;
+        p.facing = -1;
+        const dr = getDoorRect(pScale);
+        p.handX = dr.x + dr.w * (0.85 - 0.55 * state.door.openAmt);
+        p.handY = dr.y + dr.h * 0.56;
+
+        if (u >= 1) {
+          p.shiftTimer = 0;
+          p.fsm = 'SHIFT_EXIT_DOOR';
+        }
+        return;
+      }
+
+      if (p.fsm === 'SHIFT_EXIT_DOOR') {
+        p.shiftTimer += dt;
+        const u = Math.min(1, p.shiftTimer / 0.7);
+        state.door.openAmt = 1;
+        p.facing = -1;
+        p.targetX = state.door.x - 0.12;
+        p.targetY = state.door.y;
+        p.clipDoor = u > 0.28;
+        p.handX = px - 12 * pScale;
+        p.handY = py + 12 * pScale;
+
+        if (u >= 1) {
+          p.hidden = true;
+          p.shiftTimer = 0;
+          p.fsm = 'SHIFT_CLOSE_SWAP';
+        }
+        return;
+      }
+
+      if (p.fsm === 'SHIFT_CLOSE_SWAP') {
+        p.hidden = true;
+        p.shiftTimer += dt;
+        if (p.shiftTimer < 0.5) {
+          state.door.openAmt = 1 - easeInOut(p.shiftTimer / 0.5);
+        } else {
+          state.door.openAmt = 0;
+        }
+        if (p.shiftTimer >= 0.85) {
+          state.crewIndex = (state.crewIndex + 1) % CREW_ROSTER.length;
+          p.x = state.door.x - 0.08;
+          p.y = state.door.y;
+          p.targetX = p.x;
+          p.targetY = p.y;
+          p.facing = 1;
+          p.shiftTimer = 0;
+          p.fsm = 'SHIFT_REOPEN_DOOR';
+        }
+        return;
+      }
+
+      if (p.fsm === 'SHIFT_REOPEN_DOOR') {
+        p.shiftTimer += dt;
+        const u = Math.min(1, p.shiftTimer / 0.55);
+        state.door.openAmt = easeInOut(u);
+        p.hidden = u < 0.25;
+        p.clipDoor = true;
+        p.targetX = state.door.x;
+        p.targetY = state.door.y;
+        p.facing = 1;
+        p.handX = px + 12 * pScale;
+        p.handY = py + 12 * pScale;
+
+        if (u >= 1) {
+          p.hidden = false;
+          p.shiftTimer = 0;
+          p.fsm = 'SHIFT_ENTER_DOOR';
+        }
+        return;
+      }
+
+      if (p.fsm === 'SHIFT_ENTER_DOOR') {
+        p.shiftTimer += dt;
+        const u = Math.min(1, p.shiftTimer / 0.7);
+        state.door.openAmt = 1;
+        p.facing = 1;
+        p.clipDoor = u < 0.55;
+        p.targetX = state.door.x + 0.15;
+        p.targetY = state.door.y + 0.04;
+        p.handX = px + 12 * pScale;
+        p.handY = py + 12 * pScale;
+
+        if (u >= 1) {
+          p.clipDoor = false;
+          p.shiftTimer = 0;
+          p.fsm = 'SHIFT_CLOSE_FINAL';
+        }
+        return;
+      }
+
+      if (p.fsm === 'SHIFT_CLOSE_FINAL') {
+        p.shiftTimer += dt;
+        const u = Math.min(1, p.shiftTimer / 0.55);
+        state.door.openAmt = 1 - easeInOut(u);
+        p.targetX = p.x;
+        p.targetY = p.y;
+        p.facing = -1;
+        const dr = getDoorRect(pScale);
+        p.handX = dr.x + dr.w * (0.30 + 0.55 * (1 - state.door.openAmt));
+        p.handY = dr.y + dr.h * 0.56;
+
+        if (u >= 1) {
+          state.door.openAmt = 0;
+          state.door.active = false;
+          p.fsm = 'IDLE';
+        }
+        return;
+      }
+
+      // IDLE — stand relaxed with both tools tucked behind his back
+      const spot = pickIdleSpot(state.hands.hr.angle, state.hands.min.angle);
+      p.targetX = spot.x;
+      p.targetY = spot.y;
+      p.facing = spot.x >= 0 ? -1 : 1;
+      p.handX = px + 12 * pScale * p.facing;
+      p.handY = py + 15 * pScale;
     }
 
     function render(now) {
-      const dt = Math.min(0.05, (now - state.lastTimeMs) / 1000);
+      const dt = Math.max(0.001, Math.min(0.05, (now - state.lastTimeMs) / 1000));
       state.lastTimeMs = now;
 
-      // Gently fade glass smudges over 2 minutes
+      // Gently fade glass smudges over time
       if (now - state.lastFadeMs > 250) {
         state.lastFadeMs = now;
         residueCtx.save();
@@ -667,14 +1351,10 @@
       }
 
       const d = new Date(Date.now() + state.timeOffsetMs);
-      const sec = d.getSeconds() + d.getMilliseconds() / 1000;
-      const min = d.getMinutes();
-      const hr = d.getHours() % 12;
-
-      const hrAngle = ((hr + min / 60) / 12) * Math.PI * 2 - Math.PI / 2;
-      const minAngle = (min / 60) * Math.PI * 2 - Math.PI / 2;
-      const prevMinAngle = ((min - 1) / 60) * Math.PI * 2 - Math.PI / 2;
-      const prevHrAngle = (((hr - 1 + 12) % 12 + 1) / 12) * Math.PI * 2 - Math.PI / 2;
+      if (d.getMinutes() !== state.lastCheckedMinute) {
+        state.lastCheckedMinute = d.getMinutes();
+        startTransition(d, d.getMinutes() === 0);
+      }
 
       const hrLen = clockRadius * 0.56;
       const minLen = clockRadius * 0.80;
@@ -683,204 +1363,29 @@
       const pScale = Math.max(0.65, Math.min(1.25, clockRadius / 200));
       const pal = getPalette();
 
-      // Determine active animation phase
+      updateWorker(dt, now, hrLen, minLen, pScale);
+
+      // Smoothly move worker body
+      const p = state.worker;
+      const moveSpeed = Math.min(1, dt * 2.1);
+      const dx = p.targetX - p.x;
+      const dy = p.targetY - p.y;
+      const dist = Math.hypot(dx, dy);
+      p.isMoving = !p.hidden && dist > 0.008;
+      if (p.isMoving) {
+        p.x += dx * moveSpeed;
+        p.y += dy * moveSpeed;
+        p.walkPhase += dt * 7.8;
+      }
+
+      // Compute HUD phase label
       let phaseName = 'IDLE';
-      let hrStart = 0, hrEnd = 1;
-      let minStart = 0, minEnd = 1;
-      let showPrevHr = false, prevHrEnd = 0;
-      let showPrevMin = false, prevMinEnd = 0;
-
-      let phaseSec = sec;
-      let isHourChange = min === 0;
-      if (state.simMode) {
-        phaseSec = (now - state.simStartMs) / 1000;
-        isHourChange = state.simMode === 'hour';
-        if (phaseSec > 18) {
-          state.simMode = null;
-          phaseSec = 30;
-        }
-      }
-
-      state.painterA.carryingBucket = false;
-
-      if (phaseSec < 17) {
-        if (isHourChange) {
-          if (phaseSec < 6.5) {
-            phaseName = 'ERASE HOUR';
-            const eraseP = Math.max(0, Math.min(1, (phaseSec - 1.0) / 5.0));
-            showPrevHr = true;
-            prevHrEnd = 1 - eraseP;
-            hrEnd = 0;
-            showPrevMin = true;
-            prevMinEnd = 1;
-            minEnd = 0;
-
-            const tipR = clockRadius * 0.088 + (hrLen - clockRadius * 0.088) * prevHrEnd;
-            const bHandX = cx + Math.cos(prevHrAngle) * tipR;
-            const bHandY = cy + Math.sin(prevHrAngle) * tipR;
-            state.painterB.handX = bHandX;
-            state.painterB.handY = bHandY;
-            state.painterB.facing = bHandX < cx ? 1 : -1;
-            state.painterB.targetX = (bHandX - cx) / clockRadius - state.painterB.facing * 0.14;
-            state.painterB.targetY = (bHandY - cy) / clockRadius + 0.14;
-            keepBodyInComfortReach(state.painterB, bHandX, bHandY, 0, pScale, dt);
-
-            if (phaseSec >= 1.0 && now - state.lastSmudgeTime > 45) {
-              state.lastSmudgeTime = now;
-              stampEraseSmudge(bHandX, bHandY, prevHrAngle, 14 * pScale);
-            }
-
-            // Carry bucket low and slightly away from body
-            state.painterA.carryingBucket = true;
-            const workAng = hrAngle + 0.48;
-            const workBX = Math.cos(workAng) * 0.48;
-            const workBY = Math.sin(workAng) * 0.48;
-            state.bucketPos.x += (workBX - state.bucketPos.x) * Math.min(1, dt * 1.8);
-            state.bucketPos.y += (workBY - state.bucketPos.y) * Math.min(1, dt * 1.8);
-            state.painterA.targetX = state.bucketPos.x + 0.11;
-            state.painterA.targetY = state.bucketPos.y - 0.13;
-            state.painterA.facing = -1;
-            state.painterA.handX = cx + state.painterA.x * clockRadius - 18 * pScale;
-            state.painterA.handY = cy + state.painterA.y * clockRadius + 6 * pScale;
-          } else if (phaseSec < 12.5) {
-            phaseName = 'HOUR + ERASE MIN';
-            const paintHrP = Math.max(0, Math.min(1, (phaseSec - 6.5) / 5.5));
-            const eraseMinP = Math.max(0, Math.min(1, (phaseSec - 6.8) / 5.2));
-            hrEnd = paintHrP;
-            showPrevMin = true;
-            prevMinEnd = 1 - eraseMinP;
-            minEnd = 0;
-
-            const hrTipR = clockRadius * 0.088 + (hrLen - clockRadius * 0.088) * hrEnd;
-            const aHandX = cx + Math.cos(hrAngle) * hrTipR;
-            const aHandY = cy + Math.sin(hrAngle) * hrTipR;
-            state.painterA.handX = aHandX;
-            state.painterA.handY = aHandY;
-            state.painterA.facing = aHandX < cx ? 1 : -1;
-            state.painterA.targetX = (aHandX - cx) / clockRadius - state.painterA.facing * 0.16;
-            state.painterA.targetY = (aHandY - cy) / clockRadius + 0.14;
-            keepBodyInComfortReach(state.painterA, aHandX, aHandY, 24.75 * pScale, pScale, dt);
-
-            const minTipR = clockRadius * 0.088 + (minLen - clockRadius * 0.088) * prevMinEnd;
-            const bHandX = cx + Math.cos(prevMinAngle) * minTipR;
-            const bHandY = cy + Math.sin(prevMinAngle) * minTipR;
-            state.painterB.handX = bHandX;
-            state.painterB.handY = bHandY;
-            state.painterB.facing = bHandX < cx ? 1 : -1;
-            state.painterB.targetX = (bHandX - cx) / clockRadius - state.painterB.facing * 0.14;
-            state.painterB.targetY = (bHandY - cy) / clockRadius + 0.14;
-            keepBodyInComfortReach(state.painterB, bHandX, bHandY, 0, pScale, dt);
-
-            if (phaseSec >= 6.8 && now - state.lastSmudgeTime > 45) {
-              state.lastSmudgeTime = now;
-              stampEraseSmudge(bHandX, bHandY, prevMinAngle, 13 * pScale);
-            }
-          } else {
-            phaseName = 'PAINTING';
-            const paintMinP = Math.max(0, Math.min(1, (phaseSec - 12.5) / 4.2));
-            minEnd = paintMinP;
-            const minTipR = clockRadius * 0.088 + (minLen - clockRadius * 0.088) * minEnd;
-            const aHandX = cx + Math.cos(minAngle) * minTipR;
-            const aHandY = cy + Math.sin(minAngle) * minTipR;
-            state.painterA.handX = aHandX;
-            state.painterA.handY = aHandY;
-            state.painterA.facing = aHandX < cx ? 1 : -1;
-            state.painterA.targetX = (aHandX - cx) / clockRadius - state.painterA.facing * 0.16;
-            state.painterA.targetY = (aHandY - cy) / clockRadius + 0.14;
-            keepBodyInComfortReach(state.painterA, aHandX, aHandY, 24.75 * pScale, pScale, dt);
-          }
-        } else {
-          // Regular minute change
-          if (phaseSec < 7.0) {
-            phaseName = 'ERASING';
-            const eraseP = Math.max(0, Math.min(1, (phaseSec - 1.0) / 5.5));
-            showPrevMin = true;
-            prevMinEnd = 1 - eraseP;
-            minEnd = 0;
-
-            const tipR = clockRadius * 0.088 + (minLen - clockRadius * 0.088) * prevMinEnd;
-            const bHandX = cx + Math.cos(prevMinAngle) * tipR;
-            const bHandY = cy + Math.sin(prevMinAngle) * tipR;
-            state.painterB.handX = bHandX;
-            state.painterB.handY = bHandY;
-            state.painterB.facing = bHandX < cx ? 1 : -1;
-            state.painterB.targetX = (bHandX - cx) / clockRadius - state.painterB.facing * 0.14;
-            state.painterB.targetY = (bHandY - cy) / clockRadius + 0.14;
-            keepBodyInComfortReach(state.painterB, bHandX, bHandY, 0, pScale, dt);
-
-            if (phaseSec >= 1.0 && now - state.lastSmudgeTime > 45) {
-              state.lastSmudgeTime = now;
-              stampEraseSmudge(bHandX, bHandY, prevMinAngle, 13 * pScale);
-            }
-
-            // Carry bucket near upcoming minute hand
-            state.painterA.carryingBucket = true;
-            const workAng = minAngle + 0.45;
-            const workBX = Math.cos(workAng) * 0.46;
-            const workBY = Math.sin(workAng) * 0.46;
-            state.bucketPos.x += (workBX - state.bucketPos.x) * Math.min(1, dt * 1.8);
-            state.bucketPos.y += (workBY - state.bucketPos.y) * Math.min(1, dt * 1.8);
-            state.painterA.targetX = state.bucketPos.x + 0.11;
-            state.painterA.targetY = state.bucketPos.y - 0.13;
-            state.painterA.facing = -1;
-            state.painterA.handX = cx + state.painterA.x * clockRadius - 18 * pScale;
-            state.painterA.handY = cy + state.painterA.y * clockRadius + 6 * pScale;
-          } else {
-            phaseName = 'PAINTING';
-            const paintP = Math.max(0, Math.min(1, (phaseSec - 7.0) / 8.5));
-            minEnd = paintP;
-            const tipR = clockRadius * 0.088 + (minLen - clockRadius * 0.088) * minEnd;
-            const aHandX = cx + Math.cos(minAngle) * tipR;
-            const aHandY = cy + Math.sin(minAngle) * tipR;
-            state.painterA.handX = aHandX;
-            state.painterA.handY = aHandY;
-            state.painterA.facing = aHandX < cx ? 1 : -1;
-            state.painterA.targetX = (aHandX - cx) / clockRadius - state.painterA.facing * 0.16;
-            state.painterA.targetY = (aHandY - cy) / clockRadius + 0.14;
-            keepBodyInComfortReach(state.painterA, aHandX, aHandY, 24.75 * pScale, pScale, dt);
-          }
-        }
-      } else {
-        // IDLE — Stand side-by-side in the largest empty gap & bring bucket nearby
-        const gapAng = getLargestEmptyGapAngle(hrAngle, minAngle);
-        const gx = Math.cos(gapAng) * 0.44;
-        const gy = Math.sin(gapAng) * 0.44;
-        state.painterA.targetX = gx + 0.08;
-        state.painterA.targetY = gy;
-        state.painterB.targetX = gx - 0.08;
-        state.painterB.targetY = gy;
-        state.painterA.facing = -1;
-        state.painterB.facing = 1;
-
-        const targetBX = gx + 0.22;
-        const targetBY = gy + 0.11;
-        const bDist = Math.hypot(targetBX - state.bucketPos.x, targetBY - state.bucketPos.y);
-        if (bDist > 0.025) {
-          state.painterA.carryingBucket = true;
-          state.bucketPos.x += (targetBX - state.bucketPos.x) * Math.min(1, dt * 1.65);
-          state.bucketPos.y += (targetBY - state.bucketPos.y) * Math.min(1, dt * 1.65);
-        }
-
-        // Relaxed hanging hands
-        state.painterA.handX = cx + state.painterA.x * clockRadius - 12 * pScale;
-        state.painterA.handY = cy + state.painterA.y * clockRadius + 15 * pScale;
-        state.painterB.handX = cx + state.painterB.x * clockRadius + 12 * pScale;
-        state.painterB.handY = cy + state.painterB.y * clockRadius + 15 * pScale;
-      }
-
-      // Smoothly move painter bodies at normalized calm speed
-      const moveSpeed = Math.min(1, dt * 1.65);
-      for (const p of [state.painterA, state.painterB]) {
-        const dx = p.targetX - p.x;
-        const dy = p.targetY - p.y;
-        const dist = Math.hypot(dx, dy);
-        p.isMoving = dist > 0.008;
-        if (p.isMoving) {
-          p.x += dx * moveSpeed;
-          p.y += dy * moveSpeed;
-          p.walkPhase += dt * 7.5;
-        }
-      }
+      if (p.fsm === 'DRAW_TOOL') phaseName = p.pendingTool === 'rag' ? 'PULLING SPONGE' : 'PULLING BRUSH';
+      else if (p.fsm === 'DIP_BRUSH') phaseName = 'DIPPING BRUSH';
+      else if (p.fsm === 'STOW_TOOL') phaseName = 'STOWING TOOL';
+      else if (p.fsm.startsWith('SHIFT_')) phaseName = 'SHIFT CHANGE';
+      else if (p.fsm === 'WORKING') phaseName = p.activeTask && p.activeTask.kind === 'erase' ? 'ERASING' : 'PAINTING';
+      else if (p.fsm !== 'IDLE') phaseName = 'MOVING';
 
       // --- DRAW SCENE ---
       drawDial(pal);
@@ -889,12 +1394,16 @@
       ctx.drawImage(residueCanvas, 0, 0);
 
       // Clock hands
-      if (showPrevHr) drawTexturedHand(prevHrAngle, hrLen, hrThick, 0, prevHrEnd, pal);
-      if (showPrevMin) drawTexturedHand(prevMinAngle, minLen, minThick, 0, prevMinEnd, pal);
-      drawTexturedHand(hrAngle, hrLen, hrThick, hrStart, hrEnd, pal);
-      drawTexturedHand(minAngle, minLen, minThick, minStart, minEnd, pal);
+      if (state.hands.hr.showOld) {
+        drawTexturedHand(state.hands.hr.oldAngle, hrLen, hrThick, 0, state.hands.hr.oldEnd, pal);
+      }
+      if (state.hands.min.showOld) {
+        drawTexturedHand(state.hands.min.oldAngle, minLen, minThick, 0, state.hands.min.oldEnd, pal);
+      }
+      drawTexturedHand(state.hands.hr.angle, hrLen, hrThick, 0, state.hands.hr.newEnd, pal);
+      drawTexturedHand(state.hands.min.angle, minLen, minThick, 0, state.hands.min.newEnd, pal);
 
-      // Doubled center pivot circle
+      // Center pivot circle
       ctx.fillStyle = pal.pivotOuter;
       ctx.beginPath();
       ctx.arc(cx, cy, clockRadius * 0.088, 0, Math.PI * 2);
@@ -904,14 +1413,22 @@
       ctx.arc(cx, cy, clockRadius * 0.068, 0, Math.PI * 2);
       ctx.fill();
 
-      // Paint bucket
+      // Recessed hidden doorway interior (only visible while open)
+      drawHiddenDoorBack(pScale);
+
+      // Paint bucket (with wet paint ripple while dipping)
       const bx = cx + state.bucketPos.x * clockRadius;
       const by = cy + state.bucketPos.y * clockRadius;
-      drawPaintBucket(bx, by, pScale, pal, state.painterA.carryingBucket);
+      const dipWave = (p.fsm === 'DIP_BRUSH' && p.dipTimer > 0.30 && p.dipTimer < 0.85)
+        ? Math.max(0, 1 - Math.abs((p.dipTimer - 0.55) / 0.30))
+        : 0;
+      drawPaintBucket(bx, by, pScale, pal, state.worker.carryingBucket, dipWave);
 
-      // Characters drawn on top of hands
-      drawRealisticPainter(state.painterA, pScale, now / 1000, pal, false);
-      drawRealisticPainter(state.painterB, pScale, now / 1000, pal, true);
+      // Single worker drawn on top of hands
+      drawRealisticPainter(state.worker, pScale, now / 1000, pal);
+
+      // Swinging hidden door panel drawn over the doorway
+      drawHiddenDoorPanel(pScale);
 
       // HUD updates
       phaseBadgeEl.textContent = phaseName;
@@ -934,25 +1451,26 @@
 
     nextMinBtn.addEventListener('click', () => {
       state.timeOffsetMs += 60000;
-      state.simMode = 'minute';
-      state.simStartMs = performance.now();
+      const d = new Date(Date.now() + state.timeOffsetMs);
+      state.lastCheckedMinute = d.getMinutes();
+      startTransition(d, d.getMinutes() === 0);
     });
 
     hourChangeBtn.addEventListener('click', () => {
       const nowD = new Date(Date.now() + state.timeOffsetMs);
       const minsToHour = 60 - nowD.getMinutes();
       state.timeOffsetMs += minsToHour * 60000;
-      state.simMode = 'hour';
-      state.simStartMs = performance.now();
+      const d = new Date(Date.now() + state.timeOffsetMs);
+      state.lastCheckedMinute = d.getMinutes();
+      startTransition(d, true);
     });
 
     clearResidueBtn.addEventListener('click', () => {
       residueCtx.clearRect(0, 0, w, h);
     });
 
-    window.onload = function () {
-      requestAnimationFrame(render);
-    };
+    // Start immediately
+    requestAnimationFrame(render);
   </script>
 </body>
 </html>
