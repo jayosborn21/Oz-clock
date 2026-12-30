@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <circle cx="256" cy="256" r="184" fill="#f8fafc" stroke="#334155" stroke-width="20"/>
+  <!-- 12, 3, 6, 9 major ticks -->
+  <g stroke="#1e293b" stroke-width="14" stroke-linecap="round">
+    <line x1="256" y1="98" x2="256" y2="128"/>
+    <line x1="414" y1="256" x2="384" y2="256"/>
+    <line x1="256" y1="414" x2="256" y2="384"/>
+    <line x1="98" y1="256" x2="128" y2="256"/>
+  </g>
+  <!-- Clock hands -->
+  <line x1="256" y1="256" x2="256" y2="154" stroke="#0f172a" stroke-width="20" stroke-linecap="round"/>
+  <line x1="256" y1="256" x2="338" y2="256" stroke="#2563eb" stroke-width="16" stroke-linecap="round"/>
+  <!-- Center pivot -->
+  <circle cx="256" cy="256" r="20" fill="#f59e0b"/>
+  <circle cx="256" cy="256" r="9" fill="#0f172a"/>
+</svg>
